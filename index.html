@@ -1195,7 +1195,8 @@ function newSessionId(){
 //   - Die Pause gibt der Automatik Zeit. Direkt nach dem Rueckfall kommen noch
 //     Bilder mit der letzten manuellen Belichtung an.
 // Den umgekehrten Weg - mitten in der Messung von Manuell auf Auto - gibt es seit
-// v3.4.31 nicht mehr. Er griff bei Schwarzbild (Linse abgedeckt!) und bei
+// v3.4.31 nicht mehr. Er griff bei exakt schwarzem Bild (am A20s vermutlich schon
+// durch den Schatten der Hand, am A17 trotz 17 s Dunkelheit nicht) und bei
 // "Belichtungs-Drift" und tauschte in beiden Faellen eine Messung gegen eine Zahl,
 // die dem Licht nicht folgt. Die Drift-Pruefung konnte in Chrome zudem nie
 // anschlagen: Sie verglich den letzten Stellbefehl mit sich selbst
@@ -1792,12 +1793,12 @@ function sampleFrameY(){
 // bestaetigt hat. Chrome zeigt bei der eigenen Kamera immer das neueste Bild und
 // zaehlt jedes, auch bei display:none (web_media_player_ms_compositor.cc) - alte
 // Bilder koennen also nur aus der Kamera selbst kommen.
-// 10: laut Android-Dokumentation "normally 8 or less" Bilder Verzug
-// (REQUEST_PIPELINE_MAX_DEPTH), dazu das beim Befehl gerade belichtete - erst das
-// naechste zeigt den Befehl. Am Kameramodell nachgerechnet
-// (tests/test_messablauf.js), an echten Geraeten nicht nachgemessen. Bei 30
-// Bildern/s sind das 333 ms, dort bleibt es also bei der festen Wartezeit.
-const FRAMES_AFTER_COMMAND=10,FRAMES_WAIT_MAX_MS=3000;
+// 16: gemessen am A20s (Protokoll 24.12.2026): Nach 10 neuen Bildern war noch das
+// alte Bild da, nach 14 das neue. Am A17 war es nach 16 da, frueher nicht
+// geprueft. Die Android-Dokumentation nennt "normally 8 or less" Bilder Verzug
+// (REQUEST_PIPELINE_MAX_DEPTH) - darauf ist also kein Verlass. Bei 30 Bildern/s
+// sind 16 Bilder 533 ms.
+const FRAMES_AFTER_COMMAND=16,FRAMES_WAIT_MAX_MS=3000;
 async function waitForFrames(track,minMs,until=Infinity){
   const from=diagCam.bilder;
   until=Math.min(until,performance.now()+FRAMES_WAIT_MAX_MS);
@@ -1972,6 +1973,20 @@ async function tuneExposure(track,cap,startReq){
   // allein schon 3s kosten). Der Verify braucht sein Kostenmodell deshalb
   // VORHER als Reserve, nicht nur ein "noch nicht abgelaufen".
   const deadline=performance.now()+8000;
+  // v3.4.31: Helligkeit nach einem Stellbefehl. 'vorher' ist die Helligkeit davor:
+  // Hat sich nichts geaendert, ist es vermutlich noch das alte Bild - dann bis zu
+  // zweimal nachwarten, soweit das Budget reicht. Noetig, weil sampleFrameYPwm das
+  // HELLSTE von drei Bildern nimmt: Beim Abdunkeln genuegt ein altes darunter, und
+  // die App haelt ein fast schwarzes Bild fuer gut belichtet (A20s, 157 statt 1,6).
+  const PWM_MS=PWM_SAMPLE_EXTRA*PWM_SAMPLE_GAP_MS,STEP_MS=VERIFY_SETTLE_MS+PWM_MS;
+  const yAfterCommand=async vorher=>{
+    let v=vorher;
+    for(let k=0;k<3&&(k===0||(Math.abs(v-vorher)<=5&&performance.now()<deadline-STEP_MS));k++){
+      await waitForFrames(track,VERIFY_SETTLE_MS,deadline-PWM_MS);
+      v=await sampleFrameYPwm(); // v3.3.15: PWM-robust - ein dunkles PWM-Frame hier verwarf sonst den nachgewiesenen Lock
+    }
+    return v;
+  };
   let req=startReq,trail=[startReq],y=0;
   const capMin=cap.exposureTime?.min??startReq,capMax=cap.exposureTime?.max??startReq;
   let prevY=sampleFrameY();
@@ -2035,7 +2050,10 @@ async function tuneExposure(track,cap,startReq){
   // v3.4.31: Die 99.98 waren vermutlich KEINE Rasterung des A17. Chrome lässt
   // Rückmeldungen der Automatik, die nach dem ersten Stellbefehl noch
   // eintreffen, den gemeldeten Wert überschreiben (VideoCaptureCamera2.java);
-  // 9,998 ms ist 1/100 s, ein typischer Automatik-Wert. Nicht am Gerät belegt.
+  // 9,998 ms ist 1/100 s, ein typischer Automatik-Wert. Die Protokolle vom
+  // 24.12.2026 passen dazu: Auf A17 und A20s stand nach dem Weißabgleich wieder
+  // der Automatik-Wert, und das Bild war entsprechend hell - der erste
+  // Stellbefehl war also wirklich verloren, nicht nur falsch gemeldet.
   // v3.4.4: Eintritt nur, wenn der Block auch noch VOLLSTAENDIG ins Budget
   // passt (s. VERIFY_COST_MS). Lieber kein Verify als ein Verify, das den
   // Watchdog reisst - ohne Beleg greift die bisherige konservative Logik
@@ -2057,8 +2075,7 @@ async function tuneExposure(track,cap,startReq){
         const testY=await sampleFrameYPwm(); // v3.3.15: PWM-robust (s. Helper)
         const liveTest=track.getSettings().exposureTime;
         await track.applyConstraints({advanced:[{exposureTime:req}]});
-        await waitForFrames(track,VERIFY_SETTLE_MS,deadline-PWM_SAMPLE_EXTRA*PWM_SAMPLE_GAP_MS);
-        y=await sampleFrameYPwm(); // v3.3.15: PWM-robust - ein dunkles PWM-Frame hier verwarf sonst den nachgewiesenen Lock
+        y=await yAfterCommand(testY);
         const liveBack=track.getSettings().exposureTime;
         const yMoved=Math.abs(testY-y)>5; // nur Zusatzinfo im Trail, kein Beleg
         const settingsMoved=verifyReactionObserved(base,testReq,liveTest,liveBack);
@@ -2066,6 +2083,23 @@ async function tuneExposure(track,cap,startReq){
           trail.push(Math.round(base)+'→'+Math.round(testReq)+'(verifyS'+(yMoved?'Y':'')+')');
         }
       }catch(e){/* Verify fehlgeschlagen - trail bleibt bei length===1, kein Beleg, korrekt konservativ */}
+    }
+  }
+  // v3.4.31: Zweite Sicherung, falls auch der wiederholte Befehl nicht ankam
+  // (s. applyHardwareConstraints).
+  // Ging der erste Stellbefehl verloren (s. oben), lag nur die Belichtung
+  // der AUTOMATIK im Zielband. Der Verify stellt danach auf req, und das wirkt jetzt
+  // zum ersten Mal: Auf A17 und A20s endete der Start so bei 4 ms mit viel zu
+  // dunklem Bild und galt als "Manuell" (Anzeige 1,2 statt 5,3 bzw. 0,1 statt 2,7).
+  // Deshalb hier weiterregeln. Nur in eine Richtung, damit es nicht pendelt.
+  if(String(trail[1]).includes('(verify')){ // Startwert + bestandener Verify
+    const dunkel=y<TUNE_Y_MIN;
+    for(let i=0;i<3&&(dunkel?y<TUNE_Y_MIN:y>TUNE_Y_MAX)&&performance.now()<deadline-STEP_MS;i++){
+      const next=dunkel?Math.min(req*4,capMax):Math.max(req/4,capMin);
+      if(next===req||track.readyState==='ended') break;
+      try{await track.applyConstraints({advanced:[{exposureTime:next}]});}catch(e){break;}
+      req=next;trail.push(req);
+      y=await yAfterCommand(y);
     }
   }
   const targetBandMet=y>=TUNE_Y_MIN&&y<=TUNE_Y_MAX;
@@ -2122,6 +2156,14 @@ async function applyHardwareConstraints(stream){
           if(constraints.colorTemperature) phase3.colorTemperature=constraints.colorTemperature;
           await track.applyConstraints({advanced:[phase3]});
           result.wbManual=true;
+        }
+        // v3.4.31: Der erste Belichtungsbefehl kann verloren gehen (s. tuneExposure,
+        // Verify). Zu erkennen daran, dass danach wieder die Zeit der Automatik
+        // gemeldet wird. Dann noch einmal senden. Ein Treiber, der nur grob rastet,
+        // bekommt so denselben Befehl ein zweites Mal - das schadet nicht.
+        const gemeldetExp=track.getSettings().exposureTime;
+        if(Number.isFinite(gemeldetExp)&&Math.abs(gemeldetExp-constraints.exposureTime)>Math.max(2,constraints.exposureTime*0.2)){
+          await track.applyConstraints({advanced:[{exposureTime:constraints.exposureTime}]});
         }
         const tuned=await tuneExposure(track,cap,constraints.exposureTime);
         constraints.exposureTime=tuned.req;

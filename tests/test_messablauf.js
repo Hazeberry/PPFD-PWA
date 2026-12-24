@@ -142,18 +142,24 @@ const EINSCHWINGEN=300;
 // Kamera laeuft dann im eigenen Takt und meldet echte Bilder ueber
 // requestVideoFrameCallback (fps begrenzt die Bildrate nach oben).
 // manuell:false = Geraet ohne feste Belichtung.
-function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,store}={}){
+// verloren:1 = Die Rueckmeldung der Automatik ueberschreibt den ersten
+// Belichtungsbefehl, sobald der naechste Befehl (Weissabgleich) kommt - so stand es
+// in den Protokollen von A17 und A20s vom 24.12.2026. 2 = auch der erneut gesendete
+// Befehl geht verloren (angenommen, nicht beobachtet).
+function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,store}={}){
   const K=4*1284*0.0185;                                          // PPFD = Ylin*K/(ISO*t), Profil Sonnenlicht
   const pixel=y=>{y=Math.min(1,Math.max(0,y));return Math.round(255*(y<=0.0031308?12.92*y:1.055*Math.pow(y,1/2.4)-0.055));};
-  let licht=0,app=null;const soll={auto:true,zeit:333,iso:100};
+  let licht=0,app=null,weg=0;const soll={auto:true,zeit:333,iso:100};
   const zeit=()=>soll.auto?Math.min(333,Math.max(0.13,0.29*K/(Math.max(licht,1e-6)*100)/1e-4)):soll.zeit;   // 100 us
   const bild=()=>{const v=pixel(licht*(soll.auto?100:soll.iso)*zeit()*1e-4/K);return [v,v,v];};
-  const cam={caps:manuell?{exposureMode:['continuous','manual'],exposureTime:{min:0.13196,max},iso:{min:100,max:800}}:{},
+  const cam={caps:manuell?{exposureMode:['continuous','manual'],exposureTime:{min:0.13196,max},iso:{min:100,max:800},
+      ...(verloren?{whiteBalanceMode:['continuous','manual'],colorTemperature:{min:2850,max:7000,step:50}}:{})}:{},
     settings:{exposureMode:'continuous',exposureTime:333,iso:100},
     onApply:(c,k)=>{
       for(const x of c.advanced||[]){
         if(x.exposureMode) soll.auto=x.exposureMode==='continuous';
         if(x.exposureTime) soll.zeit=x.exposureTime;
+        if((x.whiteBalanceMode&&weg<verloren)||(x.exposureTime&&weg===1&&weg<verloren)){weg++;soll.auto=true;const z=zeit();soll.auto=false;soll.zeit=z;}
         if(x.iso) soll.iso=x.iso;
       }
       k.settings={exposureMode:soll.auto?'continuous':'none',exposureTime:soll.zeit,iso:soll.iso};
@@ -1041,6 +1047,37 @@ await t('Browser zaehlt nur selten neue Bilder (1 je Sekunde): das Warten darauf
   assert.strictEqual(hs.constraintsApplied,true,'aufgegeben: '+app.txt('debugExpVal'));
   assert.strictEqual(hs.exposureTuneTrail,'40→160→640');
   assert.ok(app.ev('performance.now()')-von<10000,'Start dauerte '+(app.ev('performance.now()')-von)+' ms');
+});
+
+const VERZUG=[[0,30],[8,30],[12,30],[14,30],[16,30],[14,20],[16,15]];   // [Bilder Verzug, Bilder je Sekunde]
+await t('REGRESSION (Protokolle A17/A20s): erster Belichtungsbefehl geht verloren - die App sendet ihn noch einmal und startet richtig belichtet', async()=>{
+  for(const [verzug,fps] of VERZUG) for(const [licht,trail] of [[2,'40→160'],[600,'40→10']]){
+    const app=androidKamera({verloren:1,verzug,fps}),wo=verzug+' Bilder Verzug, '+fps+'/s, Licht '+licht+': ';app.licht(licht);
+    const hs=await app.start();
+    assert.strictEqual(hs.exposureTuneTrail,trail,wo+app.txt('debugExpVal'));
+    assert.ok(hs.exposureTuneY>=25&&hs.exposureTuneY<=220,wo+'Y='+hs.exposureTuneY);
+    await app.lauf(13);stimmt(app,licht,wo);
+  }
+});
+
+await t('Ohne Verlust wird nichts doppelt gesendet', async()=>{
+  const app=androidKamera({verzug:8});app.licht(73);await app.start();
+  const zeiten=app.cam.applied.flatMap(c=>c.advanced||[]).map(a=>a.exposureTime).filter(x=>x!==undefined);
+  assert.strictEqual(zeiten.filter((x,i)=>x===zeiten[i-1]).length,0,'Befehle: '+zeiten);
+});
+
+await t('REGRESSION: auch der wiederholte Befehl geht verloren - nach der Kontrolle wird weitergeregelt statt im Dunkeln geblieben', async()=>{
+  // Das Bild der Automatik (33 ms) liegt im Zielband, die 4 ms der App nicht. Mit
+  // Verzug: Direkt nach dem Zurueckstellen ist noch das alte, helle Bild da - am
+  // A20s nach 10 Bildern, nach 14 nicht mehr.
+  for(const [verzug,fps] of VERZUG){
+    const app=androidKamera({verloren:2,verzug,fps}),wo=verzug+' Bilder Verzug, '+fps+'/s: ';app.licht(2);
+    const von=app.ev('performance.now()'),hs=await app.start(),dauer=app.ev('performance.now()')-von;
+    assert.strictEqual(hs.exposureTuneTrail,'40→333→666(verifySY)→160',wo+app.txt('debugExpVal'));
+    assert.ok(hs.exposureTuneY>=25&&hs.exposureTuneY<=60,wo+'Bild der falschen Belichtung bewertet: Y='+hs.exposureTuneY);
+    assert.ok(dauer<11000,wo+'Start dauerte '+dauer+' ms');
+    await app.lauf(13);stimmt(app,2,wo);
+  }
 });
 
 await t('Traege Kamera im Hellen: Start und Clip-Stufe ohne falsche Zwischenwerte', async()=>{

@@ -131,6 +131,25 @@ await t('Auch der teure Pfad (Rampe + Verify) sprengt das Budget nicht', async()
     'Rampe+Verify brauchten '+clock.now+'ms');
 });
 
+await t('Weiterregeln nach dem Verify (v3.4.31): hoechstens drei Stufen und nie ueber das Budget - auch wenn das Bild dunkel bleibt', async()=>{
+  for(const kosten of [0,150,400]){
+    const {api,clock,frame}=makeApp();
+    frame.y=100; clock.now=0; frame.sampleCostMs=kosten;
+    // Die Automatik belichtete mit 1000, der Startwert 100 wirkte nie. Nach dem
+    // Zurueckstellen bleibt das Bild dunkel, egal was angefordert wird.
+    const track=makeTrack(frame,{respond:false});track.state.exposureTime=1000;
+    const setzen=track.applyConstraints;
+    track.applyConstraints=async c=>{const r=await setzen(c);if(track.state.applied.length===2) frame.y=1;return r;};
+    const r=await api.tuneExposure(track,CAP,100);
+    const stufen=track.state.applied.slice(2);
+    assert.ok(r.hasVerify,'Testaufbau: kein Verify, Trail '+r.trail.join('->'));
+    assert.ok(stufen.length<=3&&stufen.every((x,i)=>x===[400,1600,6400][i]),'Stufen: '+stufen);
+    if(kosten===0) assert.ok(stufen.length>0,'nicht weitergeregelt');
+    assert.strictEqual(r.req,track.state.applied[track.state.applied.length-1],'req passt nicht zum letzten Befehl');
+    assert.ok(clock.now<=8000+2*kosten*3,'Budget gerissen: '+clock.now+' ms bei '+kosten+' ms je Bild');
+  }
+});
+
 await t('Bewegte Settings allein genuegen als Beleg (auch ohne Y-Aenderung)', async()=>{
   const {api,clock,frame}=makeApp();
   frame.y=100; clock.now=0;
