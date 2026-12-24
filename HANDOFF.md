@@ -1,8 +1,8 @@
 # Handoff: offene Punkte
 
-Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.4.30**. CI läuft seit PR #27/#28 (`CI.md`).
+Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.4.31**. CI läuft seit PR #27/#28 (`CI.md`).
 
-Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und seit v3.4.28 auch, was davon inzwischen erledigt oder entschieden ist. Was in v3.4.22–28 behoben ist, steht in den PR-Beschreibungen und im README. Zeilennummern beziehen sich auf `index.html` zum Zeitpunkt des Schreibens und verschieben sich mit jeder Änderung – im Zweifel nach dem Funktionsnamen suchen.
+Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und seit v3.4.28 auch, was davon inzwischen erledigt oder entschieden ist. Was behoben ist, steht in den PR-Beschreibungen und im README. Zeilennummern beziehen sich auf `index.html` zum Zeitpunkt des Schreibens und verschieben sich mit jeder Änderung – im Zweifel nach dem Funktionsnamen suchen.
 
 ## Kurzüberblick
 
@@ -12,7 +12,7 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 | 2 | Konstanten und Gewichte unbelegt | Validierung | **offen** – braucht PAR-Meter, ≥ 10 Sitzungen |
 | 3 | −2-%-Stufe bei 1/30 s | Messfehler (klein) | entschieden: bleibt, bis Referenzdaten vorliegen |
 | 4 | Schwarzwert nach dem Kalibrieren | Messfehler (klein) | **erledigt** (v3.4.28) |
-| 5 | Manuell-Nachweis in der Rampe | Fehlklassifikation (selten) | entschieden: erst nach Gerätetest (Punkt 1) |
+| 5 | „Manuell“ ist in Chrome nicht wirklich belegt | Fehlklassifikation (gerätabhängig) | **offen** – erst mit einer echten Aufzeichnung (Punkt 16) umbauen |
 | 6 | Manuell-Modus ohne ISO-Steuerung | ungeklärt | gekennzeichnet (v3.4.28); Klärung braucht Gerät |
 | 7 | Trainingspunkte sind Einzelbilder | Inkonsistenz | **erledigt** (v3.4.28) |
 | 8 | Schwellwerte ohne Datenbasis | Annahmen | **offen** – braucht Daten |
@@ -20,11 +20,12 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 | 10 | Bekannte Grenzen 2–5 im README | Produktentscheidungen | Grenze 2 **erledigt** (v3.4.28); 3–5 offen |
 | 11 | Auswertung: Zuordnung alter Punkte | Datenqualität | abgeschlossen – mehr ist aus alten Daten nicht zu holen |
 | 12 | Browser-Test liegt nicht im Repo | Werkzeug | **erledigt** (PR #27/#28) |
-| 13 | Gemeldete Belichtungszeit wird nicht geprüft (Feldfall A20s) | Messfehler (groß, gerätabhängig) | **offen** – erst Diagnose-Protokoll (16), dann Korrektur |
+| 13 | Falsche Zahl im Auto-Modus (Feldfall A20s) | Messfehler (groß) | **erledigt** (v3.4.31): Ursache gefunden, Auto-Modus ist immer Platzhalter |
 | 14 | „Effektive FPS“ misst den Bildschirm, nicht die Kamera | Messkette | **offen** – Umsetzung |
-| 15 | Belichtungs-Tuning wartet feste Zeiten statt auf ein neues Bild | Start-Robustheit | **offen** – Umsetzung, Gerät zur Bestätigung |
-| 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29, ergänzt v3.4.30) – jetzt auf A20s/A17 aufzeichnen |
+| 15 | Belichtungs-Tuning wartet feste Zeiten statt auf ein neues Bild | Start-Robustheit | **umgesetzt** (v3.4.31) – Bestätigung am Gerät offen |
+| 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29–31) – jetzt auf A20s/A17 aufzeichnen |
 | 17 | Wert bei „Signal: Zu dunkel“ sieht aus wie eine Messung | Anzeige | **offen** – Umsetzung |
+| 18 | Software-Gain-Regler ohne Nutzen | Produktentscheidung | **offen** |
 
 Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS in Großbuchstaben, daraus wurde „ΜMOL“ – gelesen als mmol, Faktor 1000 beim Eintippen der Referenz.
 
@@ -36,9 +37,9 @@ Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS 
 
 **Am dringendsten zu prüfen**, weil v3.4.22–27 dort das Verhalten geändert haben:
 
-- **Android mit manueller Belichtung** (z. B. Galaxy A17, der Feldfall aus den Code-Kommentaren): Erscheint weiterhin „Manuell“? Seit v3.4.26 braucht das einen Beleg (Modus `manual` gemeldet, gemeldete Zeit = angeforderte, oder gemeldete Zeit folgt nachweislich). Der Debug-Trail sollte `(verifyS…)` oder eine Rampe zeigen. Fällt das Gerät jetzt auf `exposure-mode-unconfirmed`, ist die Belegregel zu streng.
-- **iPhone (Safari):** Erwartet ist der Platzhalter-Zustand („Nur Platzhalter – keine Messung“, Kalibrieren gesperrt). Das ist eine Annahme über die Kamera-Schnittstelle von Safari, nicht geprüft. Wenn iOS Belichtung und ISO doch meldet, misst die App dort normal.
-- **Android ohne manuelle Belichtung:** Meldet es Belichtung und ISO im Auto-Modus? Wenn ja: normale Messung im Software-Modus. Wenn nein: Platzhalter.
+- **Android mit manueller Belichtung** (z. B. Galaxy A17, der Feldfall aus den Code-Kommentaren): Erscheint weiterhin „Manuell“? Seit v3.4.26 braucht das einen Beleg (Modus `manual` gemeldet, gemeldete Zeit = angeforderte, oder gemeldete Zeit folgt nachweislich). Der Debug-Trail sollte `(verifyS…)` oder eine Rampe zeigen. Fällt das Gerät jetzt auf `exposure-mode-unconfirmed`, ist die Belegregel zu streng. **Und folgt die Zahl dem Licht?** (dimmen oder Abstand ändern) Das ist der einzige echte Nachweis, siehe Punkt 5.
+- **A20s: Start unter der Lampe.** Klappt er seit v3.4.31 beim ersten Mal, oder kommt ein automatischer Neuversuch (Debug-Zeile „· Neuversuch n“)? Siehe Punkt 15.
+- **iPhone (Safari) und Android ohne manuelle Belichtung:** Erwartet ist der Platzhalter-Zustand mit „Gerät lässt im Browser keine feste Belichtung zu“ (Kalibrieren, Trainingspunkte und Schwarzwert gesperrt, kein Neuversuch). Für Safari ist das eine Annahme über die Kamera-Schnittstelle, nicht geprüft.
 - **Erster Wert nach dem Einschwingen:** sollte sofort der Messwert sein, kein Hochlaufen.
 - **Kalibrieren:** braucht jetzt ~1 s ruhigen Wert (Median über 31 Frames). Prüfen, ob die Sperre „Messwert schwankt noch“ unter echten LED-Lampen mit PWM zu oft greift (Schwelle 20 %, siehe Punkt 8).
 
@@ -58,7 +59,7 @@ Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS 
 
 **Wo:** `getDynamicCalibrationConstant`, `if(exposureTime>1/30) c*=0.98;` (~Zeile 1442).
 
-**Problem:** Dieselbe Art Sprung, die bei der ISO in v3.4.22 entfernt wurde: Bei 1/30 s springt der Messwert um 2 %. Ungünstig liegt die Stufe genau dort, wo eine 30-fps-Kamera im Schwachlicht stehen bleibt – der Wert kann im Auto-Modus zwischen zwei Belichtungszeiten hin- und herspringen. Der Faktor selbst ist ein Platzhalter ohne Herkunft.
+**Problem:** Dieselbe Art Sprung, die bei der ISO in v3.4.22 entfernt wurde: Bei 1/30 s springt der Messwert um 2 %. Der Faktor selbst ist ein Platzhalter ohne Herkunft. Seit v3.4.31 ist er noch unwichtiger: Gemessen wird nur im Manuell-Modus, und dort bleibt die Belichtung stehen; zwischen zwei Belichtungszeiten hin- und herspringen konnte der Wert nur im Auto-Modus.
 
 **Optionen:**
 - (a) Lassen. 2 % liegen unter jeder angezeigten Unsicherheit.
@@ -82,19 +83,19 @@ Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS 
 
 **Bleibt:** Kalibrierungen von vor v3.4.28 haben keinen gespeicherten Schwarzwert; für sie gibt es nur die Meldung beim Ändern, keine Größenangabe. Die Größe ist eine Näherung über die Y-Helligkeit, nicht kanalweise mit den PAR-Gewichten.
 
-## 5. Manuell-Nachweis in der Rampe kann von der Kamera-Automatik kommen
+## 5. „Manuell“ ist in Chrome nicht wirklich belegt
 
-**Wo:** `tuneExposure` (Rampe), `rampReactionObserved`.
+**Wo:** `confirmManualExposure`, `rampReactionObserved`, `verifyReactionObserved`, `tuneExposure`.
 
-**Problem:** Als Beleg zählt seit v3.4.24 nur die *gemeldete* Belichtungszeit, die sich nach einem Stellbefehl richtungskonsistent um > 20 % bewegt. Eine Kamera, die Befehle ignoriert, aber in Auto-Belichtung gerade in dieselbe Richtung nachregelt (z. B. weil die Szene beim Start dunkel ist und die App die Zeit verlängert anfordert), liefert genau dieses Muster. Dann gilt sie als „Manuell“, obwohl sie es nicht ist.
+**Problem:** Als Beleg zählt seit v3.4.24–26 nur die *gemeldete* Belichtungszeit bzw. der gemeldete Modus. In Chrome ist diese Meldung ein Echo des letzten Stellbefehls (Punkt 13). Belegt ist damit, dass der Browser den Befehl angenommen hat, nicht, dass die Kamera ihn befolgt. Eine Kamera, die alle Befehle ignoriert, gilt dort weiter als „Manuell“ und zeigt eine Zahl, die dem Licht nicht folgt. Das ist umfassender als der Fall, für den dieser Punkt ursprünglich stand (Automatik regelt beim Start zufällig in dieselbe Richtung).
 
-**Abfederung heute:** Der Drift-Check (alle 60 Frames, 3 Strikes, > 15 % Abweichung) schaltet beim nächsten Lichtwechsel auf Software-Modus zurück. Bis dahin ist der Wert richtig, solange die Kamera die gemeldete Zeit nicht weiter ändert – die Formel teilt durch die gemeldete Zeit.
+**Keine Abfederung:** Bis v3.4.30 stand hier, der Drift-Check fange das beim nächsten Lichtwechsel ab. Das war falsch: Er verglich die gemeldete Zeit mit dem letzten Stellbefehl, in Chrome also einen Wert mit sich selbst. In v3.4.31 ist er entfernt.
 
-**Option:** Nach einer Rampe zusätzlich den Verify-Schritt fahren (stören ×2/÷2, zurückstellen, gemeldete Zeit muss beiden Befehlen folgen). Zwei gegenläufige Befehle, beide befolgt, schließen gleichgerichtetes Nachregeln praktisch aus. Kostet `VERIFY_COST_MS` ≈ 1,6 s Startzeit; das Zeitbudget von `tuneExposure` (8 s) und der 15-s-Watchdog in `startCamera` müssen das tragen – `tests/test_exposure_budget.js` prüft genau das und muss mitwachsen.
+**Was wirklich etwas belegt, ist das Bild:** Verdoppelt die App die Belichtung, muss die lineare Bildhelligkeit ungefähr mitgehen, und beim Zurückstellen wieder zurück. Der Verify-Schritt misst das schon (Zusatz `Y` im Trail), wertet es seit v3.4.25 aber bewusst nicht als Beleg: Ein Lichtwechsel im selben Moment genügte, um eine Kamera durchzulassen, die alle Befehle ignoriert. Nötig wäre beides zusammen: gegenläufige Befehle **und** ein Bild, das beiden folgt.
 
-**Empfehlung:** Erst nach Punkt 1 entscheiden. Wenn echte Geräte nie in diesen Fall laufen, ist die Startzeit wertvoller.
+**Warum noch nicht umgesetzt:** Eine strengere Regel kann Handys aus dem Manuell-Modus werfen, die heute richtig messen, etwa wenn das Bild durch Tonkurve, Sättigung oder Verzug weniger reagiert als erwartet. Seit v3.4.31 wäre die Folge hart: nur noch Platzhalter. Die Schwelle lässt sich ohne echte Aufzeichnung nur raten.
 
-**Entscheidung (v3.4.28):** so übernommen – keine Änderung vor dem Gerätetest. Beim Gerätetest auf `rampEvidence` achten: Steht im Debug-Trail eine Rampe ohne `(verify…)`, und meldet das Gerät `exposureMode: continuous`, ist das genau dieser Fall.
+**Weg:** Aufzeichnung vom A17 und A20s (Punkt 16) ansehen: Wie stark und nach wie vielen Bildern (`helligkeit.y`, `neueBilderSeitBefehl`) folgt das Bild einer Vervierfachung? Danach Regel und Schwelle festlegen und in `tests/test_messablauf.js` mit einer Kamera prüfen, die Befehle nur zum Schein annimmt. Bis dahin hilft der Handtest aus dem README („Bekannte Grenzen“, Punkt 6): Licht ändern, folgt die Zahl?
 
 ## 6. Manuell-Modus ohne ISO-Steuerung
 
@@ -126,6 +127,10 @@ Alle in v3.4.22–27 neu gesetzt, begründet, aber nicht aus Messdaten abgeleite
 | `ISO_SHIFT_NOTICE` | 0,005 | ab hier Warnung zur Altkalibrierung | unkritisch |
 | `rampReactionObserved` / `verifyReactionObserved` | > 20 % bzw. > 2 Einheiten | Manuell-Beleg | zu groß: quantisierende Treiber gelten nicht als manuell |
 | `BL_SHIFT_NOTICE` (v3.4.28) | 0,01 | ab hier Hinweis „Schwarzwert seit Kalibrierung geändert“ | unkritisch |
+| `FRAMES_AFTER_COMMAND` (v3.4.31) | 10 Bilder | so viele neue Kamerabilder abwarten, bevor ein Stellbefehl bewertet wird (höchstens 3 s) | zu klein: alte Bilder entscheiden (Punkt 15); zu groß: Start dauert bei wenigen Bildern je Sekunde länger |
+| `EXPOSURE_RETRY_WAIT_MS` (v3.4.31) | 2 / 5 / 15 s | Pausen und zugleich Anzahl der automatischen Neuversuche | zu wenige: Platzhalter bleibt, bis man neu startet |
+| `EXPOSURE_RETRY_BRIGHT_FRAMES` (v3.4.31) | 30 | so lange muss das Auto-Bild hell genug sein, bevor neu versucht wird | unkritisch |
+| `BLACK_HINT_FRAMES` (v3.4.31) | 90 | ab hier Hinweis „Bild ist ganz schwarz“ | unkritisch |
 
 `Q_GATE_HOLD` (0,35) und die Q-Rampen sind älter und im Code ausführlich begründet, aber ebenso nicht gegen Daten geprüft.
 
@@ -162,7 +167,7 @@ Weiterhin offen, jeweils mit Analyse im README unter „Bekannte Grenzen“:
 
 **Vorschlag:** Als `tests/test_browser.js` aufnehmen, optional wie `test_properties.js` (eigene Abhängigkeit `playwright`, nicht in `test:nodeps`). Den Platzhalter-Fall erzeugt man im Browser, indem man per `addInitScript` `MediaStreamTrack.prototype.getCapabilities/getSettings` um `exposureMode`, `exposureTime`, `iso` kürzt.
 
-## 13. Gemeldete Belichtungszeit wird nicht geprüft (Feldfall Samsung A20s)
+## 13. Falsche Zahl im Auto-Modus (Feldfall Samsung A20s) – erledigt (v3.4.31)
 
 **Feldbeobachtung (15.11.2026, v3.4.28, A20s, weiße LED, Handy direkt unter der Lampe):**
 
@@ -174,45 +179,55 @@ Weiterhin offen, jeweils mit Analyse im README unter „Bekannte Grenzen“:
 Laut Nutzer lag das Handy in beiden Fällen an derselben Stelle. Nach mehrmaligem Aus- und Einschalten ging die App in den Manuell-Modus, danach waren die Werte plausibel. Zum Vergleich: Das A17 zeigte an derselben Lampe ~300, das A20s im Manuell-Modus ~150 – ein Faktor 2 zwischen zwei unkalibrierten Geräten ist normal (Skalenfaktor, den die Kalibrierung pro Kamera auffängt). Faktor ~70 zwischen zwei Starts desselben Geräts ist es nicht.
 
 **Zwei Auffälligkeiten:**
-1. **Der Start ist im Hellen an der Belichtung gescheitert.** Die Rampe fuhr 4 → 16 → 64 → 253 ms und das Bild blieb dunkel (Y = 18,5), obwohl unter derselben Lampe beim nächsten Start 16 ms für Y ≈ 146 reichten und auf 4 ms gekürzt werden musste. Die Belichtung kam während dieses Starts nicht im Bild an – entweder hat die Kamera die Befehle (noch) nicht umgesetzt, oder die App hat alte bzw. schwarze Bilder ausgewertet (siehe Punkt 15).
-2. **Im Software-Modus rechnete die App vermutlich mit einer veralteten Belichtungszeit.** Die Unsicherheitszeile zeigte kein „nicht gemeldet“, die Kamera meldete also eine Belichtungszeit. Meldet sie nach dem Rückfall auf Auto weiter die zuletzt manuell gesetzten 253 ms, während die Automatik real nur wenige Millisekunden belichtet, teilt die Formel durch einen ~60-fach zu großen Wert. Die Zahlen passen: 253 ms ÷ 4 ms ≈ 63, 73 µmol ÷ 63 ≈ 1,2 µmol (angezeigt 1,0–1,1).
+1. **Der Start ist im Hellen an der Belichtung gescheitert.** Die Rampe fuhr 4 → 16 → 64 → 253 ms und das Bild blieb dunkel (Y = 18,5), obwohl unter derselben Lampe beim nächsten Start 16 ms für Y ≈ 146 reichten und auf 4 ms gekürzt werden musste. Die Belichtung kam während dieses Starts nicht im Bild an – entweder hat die Kamera die Befehle (noch) nicht umgesetzt, oder die App hat alte bzw. schwarze Bilder ausgewertet (siehe Punkt 15). **Weiter offen.**
+2. **Im Software-Modus rechnete die App mit einer veralteten Belichtungszeit.** Die Unsicherheitszeile zeigte kein „nicht gemeldet“, die Kamera meldete also eine Belichtungszeit. Meldet sie nach dem Rückfall auf Auto weiter die zuletzt manuell gesetzten 253 ms, während die Automatik real nur wenige Millisekunden belichtet, teilt die Formel durch einen ~60-fach zu großen Wert. Die Zahlen passen: 253 ms ÷ 4 ms ≈ 63, 73 µmol ÷ 63 ≈ 1,2 µmol (angezeigt 1,0–1,1).
 
-**Stand der Beweislage:** Indiz, kein Beweis. Die App zeichnet die gemeldeten Werte nicht auf.
+**Ursache (nachgelesen im Chromium-Quellcode, Versionen zwischen 100 und 162; am Gerät nicht gemessen):** `getSettings()` ist in Chrome kein Live-Wert, anders als dieser Punkt und der Code es bis v3.4.30 annahmen.
+- `image_capture.cc`: Die Einstellungen liegen in einem Zwischenspeicher. Aufgefrischt wird er beim Öffnen der Kamera und nach *eigenen* `applyConstraints`-Aufrufen, nicht, während die Automatik regelt.
+- `VideoCaptureCamera2.java`: Auf Android kommt der Wert nach dem ersten Stellbefehl aus der letzten *Anforderung*. Eine echte Rückmeldung der Automatik gibt es nur zur allerersten Aufnahme.
 
-**Nachgestellt in der Simulation** (Harness aus `tests/test_messablauf.js`): Eine Kamera, deren Belichtungsbefehle beim Start keine Wirkung aufs Bild haben und die nach dem Rückfall auf `continuous` den letzten manuellen Wert weiter meldet, ergibt exakt das Feldbild – `Software (exposure-out-of-range)`, `tune=40→160→640→2533.57 Y=18.0 →FALLBACK`, Anzeige **1,1 µmol**, „Sehr niedrig“, kein Hinweis. Die App rechnet mit `t = 0,253 s`; mit den realen 4 ms wären es 67 µmol (Faktor 63). Das beweist nicht, dass das A20s sich so verhält (die Kamera ist nach der Vermutung gebaut), zeigt aber: **Verhält sich eine Kamera so, hat die App keinen Schutz dagegen.**
+Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonderfall des A20s: Im Auto-Modus folgt die Zahl nach diesem Code auf *keinem* Android-Handy mit Chrome dem Licht. Mit einer entsprechend gebauten Kamera (`androidKamera` in `tests/test_messablauf.js`) zeigte v3.4.30 bei 20, 73, 300 und 1200 µmol viermal dieselbe Zahl, ohne Hinweis und kalibrierbar.
 
-**Wo:** `readLiveExposure` übernimmt jede gemeldete Belichtungszeit zwischen 1 µs und 2 s (`sec>1e-6&&sec<2`), ohne Abgleich mit Bildhelligkeit oder Kamera-Bildrate. Im Software-Modus wird alle `SW_POLL_INTERVAL` (10) Frames gelesen.
+**Behoben in v3.4.31:**
+- Auto-Modus ist immer Platzhalter (`exposureStatus`), auch wenn der Browser Belichtung und ISO nennt. Die laufende Abfrage ist entfernt.
+- Kein Wechsel von Manuell auf Auto mehr während der Messung (`revertToAutoExposure` entfernt). Auslöser war schon das normale Abdecken der Linse (90 schwarze Bilder), etwa für den Schwarzwert. Danach zeigte die App nur noch eine feste Zahl, die wie eine Messung aussah. Der zweite Auslöser, der Drift-Check, konnte in Chrome nie anschlagen.
+- Scheitert die Belichtung beim Start, versucht die App es selbst noch einmal, sobald das Bild hell genug ist (`retryManualExposure`, höchstens dreimal).
+- Schwarzwert im Auto-Modus gesperrt. `tools/auswertung.js` lässt Auto-Punkte weg.
+- Zwei Lücken beim Start geschlossen, die dabei auffielen: Ging die App währenddessen in den Hintergrund, lief der Start weiter und konnte „Manuell“ melden, obwohl Android die Kamera ohne Einstellungen neu geöffnet hatte. Und ein nach 15 s abgebrochener Start, der spät zurückkam, überschrieb die Einstellungen des nächsten.
 
-**Korrektur (nach Punkt 16):**
-- Plausibilitätsprüfung: Eine gemeldete Belichtungszeit, die länger ist als der Abstand zwischen zwei echten Kamerabildern (Punkt 14), ist unmöglich → als „nicht gemeldet“ behandeln → Platzhalter statt falscher Zahl.
-- Konsistenzprüfung im Software-Modus: Ändert sich die Bildhelligkeit stark, ohne dass sich die gemeldete Belichtung/ISO ändert, obwohl die Automatik nachregeln müsste, ist die Meldung verdächtig.
-- Debug-Zeile im Software-Modus: live gemeldete Belichtungszeit und ISO anzeigen, damit so ein Fall sofort sichtbar ist.
-- Regressionstest in `tests/test_messablauf.js` mit genau der oben beschriebenen Kamera.
+**Hinfällig:** die hier früher geplanten Plausibilitätsprüfungen der gemeldeten Belichtung. Sie hätten einen Wert geprüft, der über das Bild nichts aussagt.
+
+**Bleibt:**
+- **Alte Kalibrierungen aus dem Auto-Modus** sind falsch und wirken im Manuell-Modus weiter. Der Speicher vermerkt den Modus nicht; eine Warnung träfe auch alle richtigen Kalibrierungen. Deshalb steht es nur im README („Bekannte Grenzen“, Punkt 6).
+- **Zwei Feldwerte sind damit nicht erklärt**, beide im Manuell-Modus: 0,5 µmol am A17 (Punkt 17) und 7,9 µmol am A20s, wo das A17 laut Nutzer kurz davor 50 gezeigt hatte (ob an genau derselben Stelle, ist nicht festgehalten).
 
 ## 14. „Effektive FPS“ misst den Bildschirm, nicht die Kamera
 
 **Erster Beleg (v3.4.29, Diagnose-Protokoll in headless Chromium mit Test-Kamera):** Kamera 20 Bilder/s (`kamerabilder.fps`), Bildschirm-Schleife 60/s (`zustand.fpsBildschirm`). Jedes Kamerabild wird dort also dreimal ausgewertet. Auf echten Handys noch nicht gemessen – das Protokoll zeichnet es jetzt auf.
 
-**Wo:** `processLoop` läuft über `requestAnimationFrame`; `smoothedFps` ist die Bildschirm-Rate. Ob seit dem letzten Durchlauf ein **neues Kamerabild** angekommen ist, prüft die App nirgends.
+**Wo:** `processLoop` läuft über `requestAnimationFrame`; `smoothedFps` ist die Bildschirm-Rate. Ob seit dem letzten Durchlauf ein **neues Kamerabild** angekommen ist, prüft die Messschleife nicht (die Belichtungs-Einstellung seit v3.4.31 schon, Punkt 15).
 
 **Folgen:**
-- Die Kamera-Bildrate ist unbekannt, die Plausibilitätsprüfung aus Punkt 13 hat keine Grundlage. (Auch die Aussage „253 ms sind bei 50 fps unmöglich“ aus der Diskussion des Feldfalls trägt deshalb nicht – die 50 fps waren Bildschirm-Ticks.)
 - Liefert die Kamera langsamer als der Bildschirm, wird dasselbe Bild mehrfach ausgewertet. Das Einschwingen (`SettleTimer`, 300 „Frames“) zählt Bildschirm-Ticks, und die Glättungsfenster enthalten Duplikate: Median-Vorfilter (5), `TemporalStats` (30), das Kalibrier-Fenster (31, v3.4.27). Bei 60-Hz-Bildschirm und 30-fps-Kamera ist jedes Fenster effektiv halb so lang wie angenommen; `temporalCV` wird durch Duplikate zu klein.
 - Der Flicker-Detektor rechnet mit `hardwareSettings.frameRate` (gemeldet), nicht gemessen.
 
-**Korrektur:** `video.requestVideoFrameCallback` (Chrome/Android, Safari ab 15.4) liefert je neuem Kamerabild `presentedFrames` und `mediaTime`. Damit: echte Kamera-Bildrate messen, Duplikate überspringen (nur neue Bilder in Fenster und Zähler), Rückfall auf das heutige Verhalten, wo die Schnittstelle fehlt. `test_messablauf.js` braucht dafür eine Attrappe von `requestVideoFrameCallback`; der Browser-Test in CI prüft es echt.
+**Korrektur:** `video.requestVideoFrameCallback` (Chrome/Android, Safari ab 15.4) liefert je neuem Kamerabild `presentedFrames` und `mediaTime`. Damit: echte Kamera-Bildrate messen, Duplikate überspringen (nur neue Bilder in Fenster und Zähler), Rückfall auf das heutige Verhalten, wo die Schnittstelle fehlt. `androidKamera({verzug,fps})` in `test_messablauf.js` liefert dafür seit v3.4.31 Kamerabilder im eigenen Takt; der Browser-Test in CI prüft es echt.
 
-## 15. Belichtungs-Tuning wartet feste Zeiten statt auf ein neues Bild
+## 15. Belichtungs-Tuning wartete feste Zeiten statt auf ein neues Bild – umgesetzt (v3.4.31)
 
-**Wo:** `tuneExposure`: nach jedem `applyConstraints` 500 ms warten, dann bis zu 5 × 200 ms, solange sich `sampleFrameY()` um weniger als 2 ändert. `sampleFrameY()` zeichnet das aktuelle Video-Element – ob das Bild schon mit der neuen Belichtung entstanden ist, weiß die App nicht.
+**Problem bis v3.4.30:** `tuneExposure` wartete nach jedem `applyConstraints` 500 ms (dazu bis zu 5 × 200 ms, solange sich nichts änderte) und wertete dann das aktuelle Bild aus. Ob es schon mit der neuen Belichtung entstanden war, prüfte niemand. Setzt ein Gerät Befehle verzögert um, regelt die Rampe anhand alter, dunkler Bilder immer weiter hoch, bis zum Maximum und in `exposure-out-of-range`.
 
-**Folge:** Auf einem Gerät, das Belichtungsbefehle verzögert umsetzt oder beim Start Bilder verzögert liefert, wertet die Rampe alte (dunkle) Bilder aus und regelt weiter hoch – bis zum Maximum und in den Rückfall `exposure-out-of-range`. Das würde den gescheiterten Start aus Punkt 13 erklären, ist aber nicht belegt.
+**Umgesetzt:** `waitForFrames` wartet mindestens so lange wie bisher und zusätzlich, bis `FRAMES_AFTER_COMMAND` (10) neue Kamerabilder da sind, längstens 3 s je Befehl (`FRAMES_WAIT_MAX_MS`) und bis zum Ende des Zeitbudgets. Gilt für Rampe, Verify-Schritt und Clip-Stufe. Warum 10: Die Android-Dokumentation nennt „normally 8 or less“ Bilder Verzug (`REQUEST_PIPELINE_MAX_DEPTH`), dazu kommt das beim Befehl gerade belichtete; erst das nächste zeigt ihn. Browser ohne `requestVideoFrameCallback` warten wie bisher.
 
-**Korrektur:** Nach jedem Stellbefehl auf ein **neues Kamerabild** warten (Punkt 14), idealerweise auf eines, dessen gemeldete Belichtung zur Anforderung passt; erst dann bewerten. Zeitbudget (`VERIFY_COST_MS`, 8 s, 15-s-Watchdog) und `tests/test_exposure_budget.js` mitziehen.
+**Nachgestellt:** Kamera mit 8 Bildern Verzug und so wenig Licht, dass sie die längste Belichtung (253 ms) braucht. v3.4.30 gibt mit `tune=40→160→640→2533.57 … →FALLBACK` auf, v3.4.31 landet im Manuell-Modus.
 
-## 16. Diagnose-Protokoll für Kamera-Verhalten – erledigt (v3.4.29, ergänzt v3.4.30)
+**Offen, nur am Gerät zu klären:** Behebt das den A20s-Start aus Punkt 13? Das Muster passt, aber dort war es *hell*. Bei kurzen Belichtungen machen 8 Bilder Verzug nur rund 0,3 s aus, und die waren schon vorher abgedeckt. Die Kamera müsste beim Start also deutlich träger gewesen sein. Tritt es wieder auf, greift jetzt der automatische Neuversuch; hilft auch der nicht, ein Protokoll exportieren (Punkt 16).
 
-**Umgesetzt:** Knopf „🩺 Diagnose exportieren“ (JSON-Datei). `diag()` schreibt in einen Ringpuffer (6000 Einträge, nur im Speicher). Kamera-Befehle werden zentral über eine Hülle um `track.applyConstraints` erfasst (`diagInstrumentTrack`), echte Kamerabilder über `requestVideoFrameCallback` (`startDiagFrameCounter`), der Zustand einmal je Sekunde am Ende von `processLoop`. Eintragstypen: `start`, `stellbefehl`, `gemeldet`, `stellfehler`, `helligkeit`, `ergebnis`, `zustand`, `kamerabilder`, `clipStufe`, `rueckfall`, `stop`, `meldung`, `rec`, `aufnahme`. **Rec** (`recToggle`): 3 Momentaufnahmen im Abstand von 30 s (`REC_SHOTS`, `REC_INTERVAL_MS`) mit allen angezeigten Werten und einem Kamerabild 160 × 120 als JPEG-Data-URL (~2–10 kB), Zähler im Knopf. Tests in `tests/test_messablauf.js` – darunter die für das A20s vermutete Kamera: Das Protokoll zeigt dort die Rampe bis 253 ms bei dunklem Bild, den Rückfall und im Zustand den Widerspruch „Kamera meldet 253 ms, Bild hell, App rechnet mit 0,253 s“.
+**Nächste Idee, falls nötig:** beim Neuversuch die Kamera ganz schließen und neu öffnen, statt nur die Belichtung neu einzustellen. Im Feld half beim A20s mehrmaliges Aus- und Einschalten.
+
+## 16. Diagnose-Protokoll für Kamera-Verhalten – erledigt (v3.4.29, ergänzt v3.4.30 und v3.4.31)
+
+**Umgesetzt:** Knopf „🩺 Diagnose exportieren“ (JSON-Datei). `diag()` schreibt in einen Ringpuffer (6000 Einträge, nur im Speicher). Kamera-Befehle werden zentral über eine Hülle um `track.applyConstraints` erfasst (`diagInstrumentTrack`), echte Kamerabilder über `requestVideoFrameCallback` (`startDiagFrameCounter`), der Zustand einmal je Sekunde am Ende von `processLoop`. Eintragstypen: `start`, `stellbefehl`, `gemeldet`, `stellfehler`, `helligkeit`, `ergebnis`, `zustand`, `kamerabilder`, `clipStufe`, `neuversuch`, `schwarzbild`, `stop`, `meldung`, `rec`, `aufnahme` (`rueckfall` gibt es nur in Protokollen aus v3.4.29/30). **Rec** (`recToggle`): 3 Momentaufnahmen im Abstand von 30 s (`REC_SHOTS`, `REC_INTERVAL_MS`) mit allen angezeigten Werten und einem Kamerabild 160 × 120 als JPEG-Data-URL (~2–10 kB), Zähler im Knopf. Tests in `tests/test_messablauf.js` – darunter die für das A20s vermutete Kamera: Das Protokoll zeigt dort die Rampe bis 253 ms bei dunklem Bild, den Rückfall, im Zustand den Widerspruch „gemeldet 253 ms, Bild hell“ und danach den Neuversuch.
 
 **Ergänzt in v3.4.30** (Lücken, die das Review von v3.4.29 gefunden hat):
 - `helligkeit` enthält jetzt `bildNr`, `bildAlter_ms`, `neueBilderSeitBefehl` und die im selben Moment `gemeldet`e Belichtung; `stellbefehl` und `gemeldet` tragen ebenfalls `bildNr`. Vorher ließ sich „App wertet alte Bilder aus“ nicht von „Kamera ignoriert den Befehl“ trennen.
@@ -221,35 +236,32 @@ Laut Nutzer lag das Handy in beiden Fällen an derselben Stelle. Nach mehrmalige
 - Die erste Bildrate nach dem Start war um ein Bild zu hoch (5 statt 4/s).
 - Rec nimmt nach 30, 60 und 90 s auf statt sofort.
 
+**Ergänzt in v3.4.31:** `neuversuch` (Nummer, von wie vielen, Grund des vorherigen Scheiterns), `ergebnis.versuch` (0 = Start, 1–3 = Neuversuch), `schwarzbild` (einmal je Dunkelphase).
+
+**`gemeldet` ist kein Live-Wert** (Punkt 13): In Chrome steht dort der letzte eigene Stellbefehl. Stimmen `app` und `gemeldet` überein, sagt das nichts darüber, wie die Kamera wirklich belichtet. Ob sie einen Befehl befolgt, zeigt nur das Bild (`helligkeit.y`).
+
 **So liest man die Rampe:** `neueBilderSeitBefehl` = 0 heißt: Die Helligkeit stammt aus einem Bild von vor dem Befehl (Punkt 15). Der Zähler kann etwa einen Bildschirm-Takt nachlaufen; aussagekräftig ist die 0 daher bei Einträgen, die deutlich nach dem `stellbefehl` liegen (`t` vergleichen) – direkt danach ist sie normal. Ein Wert > 0 bei gleichbleibendem `y` spricht für eine Kamera, die den Befehl ignoriert oder verzögert umsetzt (Punkt 13) – bei 1 bis 2 Bildern ist das noch kein Beleg, weil sie mit der alten Belichtung entstanden sein können. `null` heißt: Der Browser kann keine Kamerabilder zählen.
 
-**Nächster Schritt (Gerät):** Auf dem A20s und dem A17 je eine Sitzung aufzeichnen (mit Rec) und exportieren – am besten eine, in der der Fehler auftritt (Start unter der Lampe endet in `exposure-out-of-range`), und eine normale. Darauf achten: Folgt `gemeldet.exposureTime` im Software-Modus der Helligkeit oder bleibt es stehen? Passt sie zu `fpsKamera`? Was zeigt `helligkeit` während der Rampe?
-
-**Ursprünglicher Plan:**
-
-**Zweck:** Aus den Indizien in 13–15 Belege machen, auf dem A20s und dem A17 im Vergleich, bevor Korrekturen das Verhalten ändern.
-
-**Aufzeichnen (mit Zeitstempel, nur lokal, Ringpuffer):**
-- jeder `applyConstraints`-Aufruf (Anforderung, Erfolg/Fehler),
-- danach `getSettings()`: `exposureMode`, `exposureTime`, `iso`, `frameRate`,
-- die Bildhelligkeit, die die App zu diesem Zeitpunkt misst (Y gamma/linear),
-- echte Kamera-Bilder per `requestVideoFrameCallback` (Anzahl, Abstand, `mediaTime`), sofern verfügbar,
-- im Software-Modus jede Abfrage aus `readLiveExposure`,
-- Moduswechsel und Rückfälle mit Grund.
-
-**Export:** als Text/JSON-Datei („Diagnose exportieren“), zum Teilen. Ändert keine Messwerte.
-
-**Was es entscheidet:** Ignoriert die Kamera die Befehle beim Start oder waren es alte Bilder? Meldet sie im Auto-Modus die alten 253 ms weiter? Passt die gemeldete Belichtung zur echten Bildrate?
+**Nächster Schritt (Gerät):** Auf dem A20s und dem A17 je eine Sitzung mit Rec aufzeichnen und exportieren, am besten eine, in der der Start unter der Lampe scheitert, und eine normale. Darauf achten:
+- **Rampe und Verify:** Nach wie vielen neuen Bildern und wie stark folgt `helligkeit.y` jedem Befehl? Das entscheidet Punkt 15 und liefert die Schwelle für Punkt 5.
+- **Auto-Modus** (falls er auftritt): Bleibt `gemeldet.exposureTime` stehen, während sich das Licht ändert? Das würde Punkt 13 am Gerät bestätigen.
+- **Kamera-Bildrate** (`fpsKamera`) für Punkt 14.
 
 ## 17. Wert bei „Signal: Zu dunkel“ sieht aus wie eine Messung
 
 **Feldbeobachtung (A17, 15.11.2026):** Nach einer Clip-Stufe (`clip↓ 16→4.0ms`) und einer dunkleren Stelle zeigte die App **0,5 µmol**, Abzeichen „Sehr niedrig“, DLI 0,0 – nicht abgedunkelt. Gleichzeitig: Signal „Zu dunkel“, Q 0 %. Der Hinweis „Signal schwach … Kamera neu starten“ kam nur als kurz eingeblendete Meldung.
 
-**Problem:** Unterhalb von `SIGNAL_CRIT_LIN` besteht der Wert fast nur aus Rauschen und Rundung. Bewusst wird dort nicht gehalten (v3.4.7: „Licht aus“ muss gegen 0 laufen) – aber die Anzeige gibt keinen Hinweis, dass die Zahl keine Messung ist.
+**Problem:** Unterhalb von `SIGNAL_CRIT_LIN` besteht der Wert fast nur aus Rauschen und Rundung. Bewusst wird dort nicht gehalten (v3.4.7: „Licht aus“ muss gegen 0 laufen) – aber die Anzeige gibt keinen Hinweis, dass die Zahl keine Messung ist. (Ein *ganz schwarzes* Bild meldet die App seit v3.4.31; es geht hier um den Bereich knapp darüber.)
 
 **Korrektur:**
 - Bei Signal „Zu dunkel“ die Zahl abdunkeln und im Abzeichen „Signal zu schwach“ zeigen, kein DLI – die Zahl läuft weiter mit (kein Halt).
-- Wenn die Ursache eine frühere Clip-Stufe ist: statt „Kamera neu starten“ einen Knopf „Belichtung neu einstellen“ anbieten (bewusst kein automatisches Hochregeln, s. v3.4.16 – Pendelgefahr).
+- Wenn die Ursache eine frühere Clip-Stufe ist: statt „Kamera neu starten“ einen Knopf „Belichtung neu einstellen“ anbieten (bewusst kein automatisches Hochregeln, s. v3.4.16 – Pendelgefahr). Den Ablauf dafür gibt es seit v3.4.31: `retryManualExposure` stellt die Belichtung bei laufender Messung neu ein.
+
+## 18. Software-Gain-Regler ohne Nutzen
+
+**Stand:** Der Regler erscheint nur im Auto-Modus. Dort gibt es seit v3.4.31 nur noch einen Platzhalter, er skaliert also eine Zahl, die nichts bedeutet. Dasselbe gilt für die EV-Korrektur bei Übersteuerung im Auto-Modus (`applyAntiClippingEV`).
+
+**Folgerichtig wäre:** beides entfernen, samt `softwareGainActive` und der zweiten Sperre beim Kalibrieren. Die Spalte `gainMultiplier` im Export bleibt, ältere Punkte tragen dort echte Faktoren. Nicht ungefragt gemacht, weil ein sichtbares Bedienelement verschwindet.
 
 ---
 
@@ -259,5 +271,5 @@ Laut Nutzer lag das Handy in beiden Fällen an derselben Stelle. Nach mehrmalige
 - **Reine Funktionen** gehören zwischen `/* ===PURE-PIPELINE-BEGIN=== */` und `…-END`, sonst sieht `test_pipeline.js` sie nicht. Neue Funktionen dort in die Export-Liste oben im Test eintragen.
 - **Ablauf prüfen** statt nur Funktionen: `tests/test_messablauf.js` fährt das echte Skript mit simulierter Kamera, Frames und Uhr. Neue Fehler im Zusammenspiel dort als Regressionstest anlegen; gegen den Stand vor dem Fix laufen lassen (`node tests/test_messablauf.js pfad/zu/alter/index.html`), um zu sehen, dass der Test den Fehler wirklich fängt.
 - **Rohwert-Basis:** Alles, was `rawPPFDUncalibrated` verändert (Konstanten, ISO-/Belichtungsfaktoren, Schwarzwert, PAR-Gewichte), entwertet gespeicherte Kalibrierungen und mischt Trainingsdaten. Dann das Modell-Kennzeichen (`ISO_MODEL`, CSV `isoModell`) hochzählen und `tools/auswertung.js` nachziehen.
-- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 385 Tests in v3.4.30). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
-- **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`).
+- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 407 Tests in v3.4.31). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
+- **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`). Seit v3.4.31: je Kamerastart ein eigener Track, der nach `stop()` keine Befehle mehr annimmt; `app.sichtbar(false)` schickt die App in den Hintergrund; `app.lauf(s)` lässt Messschleife *und* Uhr laufen (`frames(n)` allein löst keine Timer aus); `androidKamera()` ist eine Kamera nach dem Chrome-Quellcode. Sie ist ein Modell: Ein echtes Handy ersetzt sie nicht.
