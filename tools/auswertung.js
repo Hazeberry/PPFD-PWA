@@ -121,6 +121,17 @@ function rohwertBasis(r){
   return 'unklar';
 }
 
+// ---------------------------------------------------------- Auto-Modus ----
+// Punkte aus dem Auto-Modus (Spalte hardwareMode = 'software') sind keine
+// Messungen und bleiben ganz aussen vor, bei der Unsicherheit wie beim
+// Modellvergleich: Dort regelt die Kamera die Belichtung selbst, und die
+// Belichtung/ISO, mit der die App rechnete, war die zuletzt bekannte - nicht die,
+// mit der das Bild entstand (HANDOFF.md, Punkt 13). Der Rohwert folgt dem Licht
+// dann nicht. Seit v3.4.31 speichert die App solche Punkte nicht mehr; vorher
+// liess sie sie zu, sobald die Kamera irgendeine Belichtung und ISO nannte.
+// Punkte ohne Angabe (Spalte leer) bleiben drin: dort ist nichts bekannt.
+const istAutoModus=r=>String(r.hardwareMode??'').trim().toLowerCase()==='software';
+
 // ---------------------------------------------------------- Datensatz ----
 // Angezeigter Wert wie in index.html: kalibriert => max(0, raw*Steigung+Offset).
 // Achtung: rawPPFDUncalibrated ist der Einzelframe zum Speicherzeitpunkt, nicht
@@ -145,7 +156,7 @@ function prepareRows(records){
     const sum=(R??0)+(G??0)+(B??0);
     return {
       zeile:i+2, sessionId:text(r.sessionId).trim()||null, geraet:text(r.geraet).trim(),
-      kamera:text(r.kamera), lichtquelle:text(r.lichtquelle),
+      kamera:text(r.kamera), lichtquelle:text(r.lichtquelle), autoModus:istAutoModus(r),
       ref, raw:rawBasis, rawExport:raw, slope, offset, calibrated, shown,
       isoUmgerechnet:Math.abs(shift-1)>1e-9, basisUnklar, gainHerausgerechnet:Math.abs(g-1)>1e-9,
       uRelK1:num(r.uRel_k1??r.uRel),
@@ -274,9 +285,11 @@ function coverage(rows){
 function analyse(records,{folds=5,geraet=null}={}){
   let rows=prepareRows(records);
   if(geraet) rows=rows.filter(x=>x.geraet===geraet);
+  const gesamt=rows.length;
+  rows=rows.filter(x=>!x.autoModus);
   const geraete=[...new Set(rows.map(x=>x.geraet))];
   const sessions=new Set(rows.filter(x=>x.sessionId).map(x=>x.sessionId));
-  const res={zeilen:rows.length, ohneSession:rows.filter(x=>!x.sessionId).length,
+  const res={zeilen:rows.length, autoAusgeschlossen:gesamt-rows.length, ohneSession:rows.filter(x=>!x.sessionId).length,
     sitzungen:sessions.size, geraete, filterGeraet:geraet, abdeckung:coverage(rows), modelle:null, gegenprobe:null,
     isoUmgerechnet:rows.filter(x=>x.isoUmgerechnet).length, basisUnklar:rows.filter(x=>x.basisUnklar).length,
     gainHerausgerechnet:rows.filter(x=>x.gainHerausgerechnet).length};
@@ -321,6 +334,7 @@ function formatReport(res){
   L.push('PPFD Meter Pro – Auswertung der Trainingsdaten','');
   L.push('== Datenlage ==');
   L.push(`Punkte: ${res.zeilen}${res.filterGeraet?` (nur Gerät "${res.filterGeraet}")`:''} · Sitzungen: ${res.sitzungen} · Geräte: ${res.geraete.length?res.geraete.join(', '):'–'}`);
+  if(res.autoAusgeschlossen) L.push(`${res.autoAusgeschlossen} weitere Punkte aus dem Auto-Modus weggelassen (hardwareMode = software): Dort regelt die Kamera selbst, der Rohwert folgt dem Licht nicht und ist keine Messung.`);
   if(res.ohneSession) L.push(`${res.ohneSession} Punkte ohne sessionId (vor v3.4.8 erfasst) - Gruppe unbekannt, im Modellvergleich nicht verwendet.`);
   if(res.isoUmgerechnet) L.push(`${res.isoUmgerechnet} Punkte aus der alten ISO-Kurve (vor v3.4.22, ISO 401-1599) auf die aktuelle Rohwert-Basis umgerechnet.`);
   if(res.basisUnklar) L.push(`${res.basisUnklar} Punkte bei ISO 401-1599 ohne feststellbare Rohwert-Basis (gespeichert mit v3.4.22-26 oder mit einer noch nicht aktualisierten älteren Version; bis 8 % Unterschied) - im Modellvergleich nicht verwendet.`);
@@ -375,7 +389,7 @@ function formatReport(res){
   return L.join('\n');
 }
 
-module.exports={isoCalibFactor,isoCalibFactorLegacy,isoModelShift,ISO_MODELL_AKTUELL,rohwertBasis,parseCSV,num,text,prepareRows,groupKFold,randomKFold,fitLinear,crossValidate,signTest,coverage,analyse,formatReport,MODELLE};
+module.exports={istAutoModus,isoCalibFactor,isoCalibFactorLegacy,isoModelShift,ISO_MODELL_AKTUELL,rohwertBasis,parseCSV,num,text,prepareRows,groupKFold,randomKFold,fitLinear,crossValidate,signTest,coverage,analyse,formatReport,MODELLE};
 
 if(require.main===module){
   const args=process.argv.slice(2);

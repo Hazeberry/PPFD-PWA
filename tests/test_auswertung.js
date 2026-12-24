@@ -278,6 +278,34 @@ t('Bericht nennt die Umrechnungen', ()=>{
   assert.ok(/alten ISO-Kurve/.test(b)&&/Software-Gain/.test(b),'Bericht verschweigt die Umrechnung');
 });
 
+console.log('== Auto-Modus: keine Messung (v3.4.31) ==');
+
+t('REGRESSION: Punkte aus dem Auto-Modus zaehlen nirgends mit - und der Bericht nennt ihre Zahl', ()=>{
+  // Manuell: Referenz immer doppelt so hoch wie der Rohwert. Auto: Der Rohwert
+  // steht fest (die Kamera haelt die Bildhelligkeit), das Licht nicht.
+  const manuell=[],auto=[];
+  for(let s=0;s<4;s++) for(let i=0;i<3;i++){
+    const raw=100+30*i+s;
+    manuell.push(punkt({sessionId:'m'+s,rawPPFDUncalibrated:raw,referenzPPFD:2*raw,hardwareMode:'manuell',isoModell:2,uRel:0.6}));
+    auto.push(punkt({sessionId:'a'+s,geraet:'NurAuto',rawPPFDUncalibrated:1.1,referenzPPFD:20*Math.pow(8,i),hardwareMode:'software',isoModell:2,uRel:0.6}));
+  }
+  const nur=A.analyse(A.parseCSV(exportViaApp(manuell)).records);
+  const beide=A.analyse(A.parseCSV(exportViaApp([...auto,...manuell])).records);
+  assert.strictEqual(nur.autoAusgeschlossen,0);
+  assert.strictEqual(beide.autoAusgeschlossen,12);
+  assert.deepStrictEqual({...beide,autoAusgeschlossen:0},nur,'Auto-Punkte veraendern das Ergebnis');
+  assert.strictEqual(beide.abdeckung.alle.k2,1,'Testaufbau: alle Manuell-Punkte liegen im Bereich');
+  assert.ok(/12 weitere Punkte aus dem Auto-Modus weggelassen/.test(A.formatReport(beide)),A.formatReport(beide));
+  assert.ok(!/Auto-Modus/.test(A.formatReport(nur)));
+});
+
+t('Punkte ohne Angabe zum Modus (alte Exporte) bleiben drin', ()=>{
+  const recs=A.parseCSV(exportViaApp([punkt({sessionId:'s1'}),punkt({sessionId:'s2',hardwareMode:'manuell'}),punkt({sessionId:'s3',hardwareMode:'software'})])).records;
+  assert.deepStrictEqual(recs.map(A.istAutoModus),[false,false,true]);
+  const res=A.analyse(recs);
+  assert.strictEqual(res.zeilen,2);assert.strictEqual(res.sitzungen,2);
+});
+
 console.log('== Kommandozeile ==');
 
 function runCLI(csv,extra=[]){
@@ -298,6 +326,13 @@ t('Eine einzige Sitzung: klare Meldung statt Absturz', ()=>{
   const r=runCLI(toCSV(sitzungen({n:1,versatzSd:0.1,rauschSd:0.03})));
   assert.strictEqual(r.status,0,r.stderr);
   assert.ok(r.stdout.includes('Kreuzvalidierung nicht möglich'),r.stdout);
+});
+
+t('Nur Auto-Punkte: Bericht sagt, warum nichts uebrig bleibt, statt abzustuerzen', ()=>{
+  const r=runCLI(toCSV(sitzungen({n:4,versatzSd:0.1,rauschSd:0.03}).map(x=>({...x,hardwareMode:'software'}))));
+  assert.strictEqual(r.status,0,r.stderr);
+  assert.ok(/Punkte: 0 /.test(r.stdout)&&/24 weitere Punkte aus dem Auto-Modus weggelassen/.test(r.stdout),r.stdout);
+  assert.ok(/Kreuzvalidierung nicht möglich/.test(r.stdout),r.stdout);
 });
 
 t('--json liefert maschinenlesbares Ergebnis', ()=>{
