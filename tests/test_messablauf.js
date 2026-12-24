@@ -646,21 +646,23 @@ await t('Export ohne Daten: Meldung statt leerer Datei', async()=>{
 console.log('== v3.4.29: Rec - Momentaufnahmen fuers Protokoll ==');
 const aufnahmen=app=>app.ev('diagLog').filter(e=>e.typ==='aufnahme');
 
-await t('Rec: 3 Aufnahmen im Abstand von 30 s, erste sofort, danach Ende mit Meldung', async()=>{
+await t('Rec: 3 Aufnahmen nach 30, 60 und 90 s, danach Ende mit Meldung', async()=>{
   const app=makeApp({cam:MANUELL()});await app.start();await app.frames(EINSCHWINGEN+30);
   app.ev('recToggle()');
-  assert.strictEqual(aufnahmen(app).length,1,'erste Aufnahme nicht sofort');
-  assert.ok(/⏹ Rec 1\/3 · nächste in 30 s/.test(app.txt('recBtn')),app.txt('recBtn'));
+  assert.strictEqual(aufnahmen(app).length,0,'erste Aufnahme schon beim Antippen');
+  assert.ok(/⏹ Rec 0\/3 · nächste in 30 s/.test(app.txt('recBtn')),app.txt('recBtn'));
   await app.frames(450);                                          // 15 s
-  assert.ok(/1\/3 · nächste in 1[45] s/.test(app.txt('recBtn')),'Zaehler laeuft nicht: '+app.txt('recBtn'));
-  assert.strictEqual(aufnahmen(app).length,1,'zu frueh aufgenommen');
-  await app.frames(450);await app.advance(0);                     // 30 s
+  assert.ok(/0\/3 · nächste in 1[45] s/.test(app.txt('recBtn')),'Zaehler laeuft nicht: '+app.txt('recBtn'));
+  assert.strictEqual(aufnahmen(app).length,0,'zu frueh aufgenommen');
+  await app.frames(460);await app.advance(0);                     // 30 s (+ Rundungsreserve der Test-Uhr)
+  assert.strictEqual(aufnahmen(app).length,1);
+  await app.frames(910);await app.advance(0);                     // 60 s
   assert.strictEqual(aufnahmen(app).length,2);
-  await app.frames(910);await app.advance(0);                     // 60 s (+ Rundungsreserve der Test-Uhr)
+  await app.frames(910);await app.advance(0);                     // 90 s
   const a=aufnahmen(app);
   assert.strictEqual(a.length,3);
   assert.deepStrictEqual(a.map(x=>x.nr),[1,2,3]);
-  assert.ok(a[2].t-a[0].t>=59000&&a[2].t-a[0].t<=61000,'Abstand: '+(a[2].t-a[0].t));
+  assert.ok(a[2].t-a[0].t>=59000&&a[2].t-a[0].t<=62000,'Abstand: '+(a[2].t-a[0].t));
   assert.strictEqual(app.ev('rec.aktiv'),false);
   assert.ok(app.toasts.some(x=>/Aufnahme fertig \(3\/3\)/.test(x)));
   assert.ok(/letzte Serie: 3\/3/.test(app.txt('recBtn')),app.txt('recBtn'));
@@ -670,7 +672,7 @@ await t('Rec: 3 Aufnahmen im Abstand von 30 s, erste sofort, danach Ende mit Mel
 
 await t('Rec-Aufnahme enthaelt, was auf dem Bildschirm steht, plus App- und Kamerawerte', async()=>{
   const app=makeApp({cam:MANUELL()});await app.start();await app.frames(EINSCHWINGEN+30);
-  app.ev('recToggle()');
+  app.ev('recToggle()');await app.frames(910);await app.advance(0);
   const a=aufnahmen(app)[0];
   assert.strictEqual(a.anzeige.ppfd,app.txt('ppfdVal'));
   assert.strictEqual(a.anzeige.hardwareModus,'Manuell');
@@ -686,7 +688,7 @@ await t('Rec-Aufnahme enthaelt, was auf dem Bildschirm steht, plus App- und Kame
 
 await t('Rec bricht ab, wenn die Messung stoppt; erneutes Tippen bricht ebenfalls ab', async()=>{
   const app=makeApp({cam:MANUELL()});await app.start();await app.frames(EINSCHWINGEN+30);
-  app.ev('recToggle()');await app.frames(300);
+  app.ev('recToggle()');await app.frames(910);await app.advance(0);await app.frames(300);
   app.ev('stopCamera()');
   assert.strictEqual(app.ev('rec.aktiv'),false);
   await app.advance(60000);
@@ -696,7 +698,7 @@ await t('Rec bricht ab, wenn die Messung stoppt; erneutes Tippen bricht ebenfall
   app.ev('recToggle()');app.ev('recToggle()');
   assert.strictEqual(app.ev('rec.aktiv'),false);
   assert.ok(app.ev('diagLog').some(e=>e.typ==='rec'&&e.grund==='abgebrochen'));
-  assert.strictEqual(aufnahmen(app).filter(x=>x.serie===2).length,1);
+  assert.strictEqual(aufnahmen(app).filter(x=>x.serie===2).length,0);
 });
 
 await t('Rec ohne laufende Messung: Hinweis, keine Aufnahme', async()=>{
@@ -705,6 +707,61 @@ await t('Rec ohne laufende Messung: Hinweis, keine Aufnahme', async()=>{
   assert.strictEqual(app.ev('rec.aktiv'),false);
   assert.ok(app.toasts.some(x=>/Erst die Kamera starten/.test(x)));
   assert.strictEqual(aufnahmen(app).length,0);
+});
+
+console.log('== v3.4.30: Protokoll beantwortet die Frage "altes Bild oder ignorierter Befehl?" ==');
+// Kamerabilder von Hand liefern; je Bild ein Aufruf der wartenden Callbacks.
+function kameraBilder(app){
+  let q=[],i=0;
+  app.el('videoFeed').requestVideoFrameCallback=cb=>{q.push(cb);return ++i;};
+  let nr=0;
+  return (n,dt)=>{for(let k=0;k<n;k++,nr++){const c=q;q=[];c.forEach(f=>f(5000+nr*dt,{presentedFrames:nr+1,mediaTime:nr*dt/1000}));}};
+}
+
+await t('Rampe im Dunkeln: Kamera steht (0 neue Bilder) gegen Kamera liefert, ignoriert aber den Befehl (>0)', async()=>{
+  for(const liefert of [false,true]){
+    const cam=A20S_VERDACHT();const wirkung=cam.onApply;let bilder;
+    // Kommt nach jedem Befehl ein neues Kamerabild (weiter dunkel) oder keines?
+    cam.onApply=(c,k,app)=>{wirkung(c,k,app);if(liefert) Promise.resolve().then(()=>Promise.resolve()).then(()=>bilder(3,33));};
+    const app=makeApp({cam});app.setFrame([18,18,18]);bilder=kameraBilder(app);
+    await app.start();
+    const p=protokoll(app),ab=p.findIndex(e=>e.typ==='stellbefehl'&&(e.anforderung.advanced||[]).some(a=>a.exposureTime===160));
+    const h=p.slice(ab).filter(e=>e.typ==='helligkeit');
+    assert.ok(h.length>0,'keine Helligkeit nach dem Rampenschritt');
+    for(const e of h) assert.strictEqual(e.neueBilderSeitBefehl>0,liefert,'neueBilderSeitBefehl='+e.neueBilderSeitBefehl+', Kamera liefert: '+liefert);
+    assert.strictEqual(h[0].gemeldet.exposureTime,160,'gemeldete Belichtung zum Zeitpunkt der Messung fehlt');
+  }
+});
+
+await t('Eingefrorene Kamera: Bildrate wird null, Alter des letzten Bildes waechst', async()=>{
+  const app=makeApp({cam:MANUELL()});const bilder=kameraBilder(app);
+  await app.start();await app.frames(5);bilder(70,33.34);await app.frames(35);
+  const z=()=>protokoll(app).filter(e=>e.typ==='zustand').pop();
+  assert.ok(Math.abs(z().fpsKamera-30)<0.5,'laufende Kamera: '+z().fpsKamera);
+  const nr=z().bildNr;assert.strictEqual(nr,70);
+  await app.frames(300);                                          // 10 s ohne neues Bild
+  assert.strictEqual(z().fpsKamera,null,'Stillstand sieht aus wie laufende Kamera');
+  assert.ok(z().bildAlter_ms>9000,'Alter: '+z().bildAlter_ms);
+  assert.strictEqual(z().bildNr,nr);
+});
+
+await t('Bildrate stimmt schon in der ersten Sekunde (4 Bilder/s, nicht 5)', async()=>{
+  const app=makeApp({cam:MANUELL()});const bilder=kameraBilder(app);
+  await app.start();await app.frames(5);bilder(9,250);
+  assert.deepStrictEqual(protokoll(app).filter(e=>e.typ==='kamerabilder').map(e=>e.fps),[4,4]);
+});
+
+await t('Voller Puffer: Kamerastart, Rampe und Rec-Aufnahmen bleiben, Sekunden-Eintraege weichen', async()=>{
+  const app=makeApp({cam:A20S_VERDACHT()});app.setFrame([18,18,18]);
+  await app.start();app.ev("diag('aufnahme',{nr:1})");
+  const wichtig=()=>JSON.stringify(protokoll(app).filter(e=>!['zustand','kamerabilder'].includes(e.typ)));
+  const vorher=wichtig();
+  app.ev("for(let i=0;i<DIAG_MAX*2;i++) diag(i%2?'zustand':'kamerabilder',{i})");
+  assert.strictEqual(protokoll(app).length,app.ev('DIAG_MAX'));
+  assert.strictEqual(wichtig(),vorher,'Start oder Rampe verdraengt');
+  assert.strictEqual(protokoll(app).pop().i,app.ev('DIAG_MAX')*2-1,'neuester Eintrag fehlt');
+  const zeiten=protokoll(app).map(e=>e.t);
+  assert.ok(zeiten.every((x,i)=>i===0||x>=zeiten[i-1]),'Reihenfolge zerstoert');
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');

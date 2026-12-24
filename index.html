@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.4.29</title>
+<title>PPFD Meter Pro v3.4.30</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,7 +96,7 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.4.29</span>
+  <span class="app-title">PPFD Meter Pro v3.4.30</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
@@ -202,7 +202,7 @@
   </div>
 
   <div class="calib-note">
-    v3.4.29 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.4.30 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
     Live-Exposure (SW-Modus) · Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
     Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab Live-Wert (Quantisierungs-Fix) · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
@@ -231,7 +231,7 @@
     Anzeige startet beim Messwert statt bei 0 · Platzhalter-Wert (Auto-Belichtung ohne Meldung) abgedunkelt, nicht kalibrierbar · Kalibrierung auf den Median der letzten Sekunde, nur bei neutralem Software-Gain<br>
     Altkalibrierung nur noch bei betroffener ISO gemeldet · Null-Zone auch bei schwarzem Frame · Export nennt Rohwert-Basis und ob Belichtung/ISO gemeldet waren<br>
     Kalibrierpunkte einzeln löschbar · Schwarzwert gehört zur Kalibrierung (Hinweis bei Änderung) · Trainingspunkte als Median · Export: ISO gesteuert · Einheit „µmol“ nicht mehr als „ΜMOL“<br>
-    Diagnose-Protokoll: Kamera-Befehle, gemeldete Einstellungen, Bildhelligkeit und echte Kamera-Bildrate zum Exportieren · Rec: 3 Momentaufnahmen mit Kamerabild<br>
+    Diagnose-Protokoll: Kamera-Befehle, gemeldete Einstellungen, Bildhelligkeit und echte Kamera-Bildrate zum Exportieren · Rec: 3 Momentaufnahmen mit Kamerabild (nach 30, 60 und 90 s)<br>
     <span id="deviceInfo">Gerät: wird erkannt...</span>
   </div>
 </main>
@@ -1471,20 +1471,42 @@ let toastQueue=[],toastActive=false,toastLast=null;
 // wann wirklich neue Kamerabilder ankommen (requestVideoFrameCallback; die
 // "Effektive FPS" sind die Bildschirm-Rate, HANDOFF Punkt 14).
 // Es aendert KEINEN Messwert und bleibt im Speicher der Seite (Ringpuffer,
-// geht beim Neuladen verloren); exportiert wird nur auf Knopfdruck. Keine
-// Bilder, aber Geraetename/User-Agent - fuer die Zuordnung gewollt.
+// geht beim Neuladen verloren); exportiert wird nur auf Knopfdruck. Enthaelt
+// Geraetename/User-Agent (fuer die Zuordnung gewollt) und - nur mit Rec - kleine
+// Kamerabilder.
+// v3.4.30: Ist der Puffer voll, fallen zuerst die aeltesten SEKUNDEN-Eintraege
+// heraus (DIAG_ROUTINE). Vorher verschwand nach ~50 min schlicht das Aelteste,
+// also ausgerechnet Kamerastart und Belichtungs-Rampe.
 // Kein Eintrag darf die Messung stoeren: diag() faengt alles ab.
 const DIAG_MAX=6000;
+const DIAG_ROUTINE=new Set(['zustand','kamerabilder']);
+const DIAG_CAM_STALE_MS=2000; // so lange kein neues Bild -> Bildrate gilt nicht mehr
 const diagLog=[];
 let diagT0=null,diagStartIso=null,diagDropped=0,diagTickDue=false;
-let diagCam={verfuegbar:null,fps:null,bilder:0}; // letzte Kamera-Bildrate (s. startDiagFrameCounter)
+let diagCam={verfuegbar:null,fps:null,bilder:0,letztes:null}; // s. startDiagFrameCounter
+let diagBefehlBei=0; // Bildnummer beim letzten Stellbefehl
 function diag(type,data){
   try{
     const now=performance.now();
     if(diagT0===null){diagT0=now;diagStartIso=new Date().toISOString();}
     diagLog.push(Object.assign({t:Math.round(now-diagT0),typ:type},data||{}));
-    if(diagLog.length>DIAG_MAX){diagLog.shift();diagDropped++;}
+    if(diagLog.length>DIAG_MAX){
+      const i=diagLog.findIndex(e=>DIAG_ROUTINE.has(e.typ));
+      diagLog.splice(i<0?0:i,1);diagDropped++;
+    }
   }catch(e){}
+}
+// v3.4.30: Stand der Kamerabilder zum Zeitpunkt eines Eintrags. bildNr zaehlt
+// echte neue Kamerabilder, bildAlter_ms sagt, wie lange das letzte her ist (ohne
+// bisheriges Bild: seit Beginn der Zaehlung). Steht die Kamera, wird fpsKamera
+// null statt auf dem letzten Wert zu verharren. Alles null, wo der Browser
+// requestVideoFrameCallback nicht kann.
+function diagBildStand(){
+  if(!diagCam.verfuegbar) return{bildNr:null,bildAlter_ms:null,fpsKamera:null};
+  const alter=diagCam.letztes===null?null:Math.round(performance.now()-diagCam.letztes);
+  const frisch=alter!==null&&alter<=DIAG_CAM_STALE_MS;
+  return{bildNr:diagCam.bilder,bildAlter_ms:alter,
+    fpsKamera:frisch&&diagCam.fps!==null?Math.round(diagCam.fps*10)/10:null};
 }
 function diagSettings(track){
   try{
@@ -1509,10 +1531,11 @@ function diagInstrumentTrack(track){
     if(!track||track.__diag) return;
     const orig=track.applyConstraints.bind(track);
     track.applyConstraints=async function(c){
-      diag('stellbefehl',{anforderung:c});
+      const st=diagBildStand();diagBefehlBei=diagCam.bilder;
+      diag('stellbefehl',{anforderung:c,bildNr:st.bildNr});
       try{
         const r=await orig(c);
-        diag('gemeldet',{einstellungen:diagSettings(track)});
+        diag('gemeldet',{einstellungen:diagSettings(track),bildNr:diagBildStand().bildNr});
         return r;
       }catch(e){
         diag('stellfehler',{anforderung:c,fehler:(e&&e.name||'Fehler')+': '+(e&&e.message||e)});
@@ -1524,17 +1547,19 @@ function diagInstrumentTrack(track){
 }
 // Echte Kamerabilder zaehlen (nicht Bildschirm-Ticks). Je Sekunde ein Eintrag.
 function startDiagFrameCounter(stream){
-  diagCam={verfuegbar:false,fps:null,bilder:0};
+  diagCam={verfuegbar:false,fps:null,bilder:0,letztes:null};diagBefehlBei=0;
   if(!video||typeof video.requestVideoFrameCallback!=='function'){diag('kamerabilder',{verfuegbar:false});return;}
-  diagCam.verfuegbar=true;
+  diagCam.verfuegbar=true;diagCam.letztes=performance.now();
   let n=0,t0=null,lastPresented=null,luecken=0;
   const cb=(now,meta)=>{
     if(activeStream!==stream||!isMeasuring&&!isStarting) return;
-    n++;diagCam.bilder++;
+    diagCam.bilder++;diagCam.letztes=performance.now();
     const pf=meta&&Number.isFinite(meta.presentedFrames)?meta.presentedFrames:null;
     if(pf!==null&&lastPresented!==null&&pf-lastPresented>1) luecken+=pf-lastPresented-1;
     if(pf!==null) lastPresented=pf;
-    if(t0===null) t0=now;
+    // Das erste Bild eroeffnet nur das Messfenster: gezaehlt werden Abstaende.
+    // Mitgezaehlt ergab es in der ersten Sekunde ein Bild zu viel (5 statt 4/s).
+    if(t0===null) t0=now; else n++;
     if(now-t0>=1000){
       diagCam.fps=n*1000/(now-t0);
       diag('kamerabilder',{fps:Math.round(diagCam.fps*10)/10,bilder:n,uebersprungen:luecken,
@@ -1557,8 +1582,9 @@ function diagExportText(){
 // haelt stattdessen fest, was auf dem Bildschirm steht (alle angezeigten Werte),
 // dazu ein kleines Bild dessen, was die Kamera gerade sieht - das zeigt kein
 // Screenshot, und genau das ist im Feldfall A20s die offene Frage (war das Bild
-// wirklich dunkel?). 3 Aufnahmen im Abstand von 30 s, die erste sofort: eine
-// Minute, repraesentativ und klein. Die Aufnahmen landen im Diagnose-Protokoll
+// wirklich dunkel?). 3 Aufnahmen im Abstand von 30 s, repraesentativ und klein.
+// v3.4.30: die erste erst nach 30 s statt sofort - beim Antippen ist das Handy
+// noch in der Hand, die Aufnahme zeigte dann nicht die Messlage. Die Aufnahmen landen im Diagnose-Protokoll
 // (Typ 'aufnahme') und werden mit "Diagnose exportieren" ausgegeben.
 // Aendert keinen Messwert. Kamerabild 160x120 JPEG (~5-10 kB je Aufnahme).
 const REC_SHOTS=3,REC_INTERVAL_MS=30000,REC_IMG_W=160,REC_IMG_H=120;
@@ -1587,7 +1613,7 @@ function recSnapshot(){
     bild:{yGamma:Number.isFinite(f.yMean_gamma)?Math.round(f.yMean_gamma*10)/10:null,
       yLinear:Number.isFinite(f.yMean_lin)?Math.round(f.yMean_lin*10000)/10000:null,
       roh:Number.isFinite(f.rawPPFDUncalibrated)?Math.round(f.rawPPFDUncalibrated*100)/100:null},
-    fpsKamera:diagCam.fps===null?null:Math.round(diagCam.fps*10)/10,
+    ...diagBildStand(),
     kamerabild:recImage()
   };
 }
@@ -1606,6 +1632,9 @@ function recShot(){
   rec.n++;
   diag('aufnahme',Object.assign({serie:rec.serie,nr:rec.n,von:REC_SHOTS},recSnapshot()));
   if(rec.n>=REC_SHOTS){recStop('fertig');return;}
+  recSchedule();
+}
+function recSchedule(){
   rec.naechste=performance.now()+REC_INTERVAL_MS;
   rec.timer=setTimeout(recShot,REC_INTERVAL_MS);
   recUpdateButton();
@@ -1624,7 +1653,7 @@ function recToggle(){
   if(!isMeasuring){showError('Erst die Kamera starten – Rec nimmt während der Messung auf.');return;}
   rec.serie++;rec.n=0;rec.aktiv=true;
   diag('rec',{aktion:'start',serie:rec.serie,anzahl:REC_SHOTS,abstand_s:REC_INTERVAL_MS/1000});
-  recShot();
+  recSchedule();
 }
 function exportDiagnostics(){
   if(diagLog.length===0){showError('Noch keine Diagnose-Daten – erst die Kamera starten.');return;}
@@ -1680,7 +1709,17 @@ function sampleFrameY(){
   let sum=0,n=0;
   for(let i=0;i<d.length;i+=32){sum+=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];n++;}
   const y=sum/n;
-  diag('helligkeit',{y:Math.round(y*10)/10}); // v3.4.29: nur Belichtungs-Einstellung (Tuning/Verify)
+  // v3.4.29: nur Belichtungs-Einstellung (Tuning/Verify). v3.4.30: dazu, ob seit
+  // dem letzten Stellbefehl ueberhaupt ein neues Kamerabild kam und welche
+  // Belichtung die Kamera JETZT meldet - sonst laesst sich "App wertet alte Bilder
+  // aus" nicht von "Kamera ignoriert den Befehl" unterscheiden (HANDOFF 13/15).
+  // Ein neues Bild kann noch mit der alten Belichtung entstanden sein. 0 heisst:
+  // seit dem Befehl kam keines (der Zaehler kann etwa einen Bildschirm-Takt
+  // nachlaufen, aussagekraeftig ist die 0 also erst einige 10 ms nach dem Befehl).
+  {const st=diagBildStand();let g=null;
+   try{const tr=activeStream?.getVideoTracks()[0];if(tr){const e=diagSettings(tr);g={exposureMode:e.exposureMode,exposureTime:e.exposureTime,iso:e.iso};}}catch(e){}
+   diag('helligkeit',{y:Math.round(y*10)/10,bildNr:st.bildNr,bildAlter_ms:st.bildAlter_ms,
+     neueBilderSeitBefehl:st.bildNr===null?null:diagCam.bilder-diagBefehlBei,gemeldet:g});}
   return y;
 }
 // v3.3.15 FIX (Review/Tin): PWM-Robustheit für ENTSCHEIDENDE Einzelmessungen.
@@ -3239,7 +3278,7 @@ function processLoop(timestamp){
         clipping:clipStatus.level,signal:signalStatus.level,cv:frame.uniformity.cv===null?null:Math.round(frame.uniformity.cv*1000)/1000},
       roh:Math.round(currentRawPPFDUncalibrated*100)/100,anzeige:document.getElementById('ppfdVal').textContent,
       q:lastQuality?Math.round(lastQuality.q*100)/100:null,gehalten:held?held.kind:null,platzhalter:!!expStat.placeholder,
-      fpsBildschirm:Math.round(smoothedFps*10)/10,fpsKamera:diagCam.fps===null?null:Math.round(diagCam.fps*10)/10});
+      fpsBildschirm:Math.round(smoothedFps*10)/10,...diagBildStand()});
   }
   animationFrameId=requestAnimationFrame(processLoop);
 }
