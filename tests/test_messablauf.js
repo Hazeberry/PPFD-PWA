@@ -16,7 +16,8 @@
 'use strict';
 const fs=require('fs'),path=require('path'),assert=require('assert');
 const htmlPath=process.argv[2]||path.join(__dirname,'..','index.html');
-const src=fs.readFileSync(htmlPath,'utf8').match(/<script>([\s\S]*)<\/script>/)[1];
+const html=fs.readFileSync(htmlPath,'utf8'),src=html.match(/<script>([\s\S]*)<\/script>/)[1];
+const TITEL=html.match(/<title>(.*?)<\/title>/)[1],VERSION=TITEL.match(/v(\d+\.\d+\.\d+)/)[1];
 
 // ---------------------------------------------------------------- Attrappe ----
 const W=320,H=240;
@@ -61,7 +62,7 @@ function makeApp(opts={}){
   }
   setFrame([128,128,128]);
   const ctx2d={drawImage(){},getImageData:()=>({data:frame.data})};
-  const document={
+  const document={title:TITEL,
     getElementById(id){
       if(!els.has(id)){
         const el=mkEl(id);
@@ -117,7 +118,7 @@ function makeApp(opts={}){
     },
     raw:()=>api.ev('currentRawPPFDUncalibrated'),
     kalibrieren(ref){document.getElementById('refPPFD').value=String(ref);const n=toasts.length;api.ev('applyCalibration()');return toasts.slice(n);},
-    trainingspunkt(ref){document.getElementById('trainDevice').value='TestPhone';document.getElementById('trainRefPPFD').value=String(ref);
+    trainingspunkt(ref){document.getElementById('trainDevice').value='TestPhone';document.getElementById('trainDiffusor').value='papier-1';document.getElementById('trainRefPPFD').value=String(ref);
       const n=toasts.length;api.ev('saveTrainPoint()');return toasts.slice(n);},
     punkte:()=>JSON.parse(store['ppfd_traindata_v1']||'[]'),
     kalibKeys:()=>Object.keys(store).filter(k=>k.startsWith('ppfd_calib'))};
@@ -146,12 +147,40 @@ const EINSCHWINGEN=300;
 // Belichtungsbefehl, sobald der naechste Befehl (Weissabgleich) kommt - so stand es
 // in den Protokollen von A17 und A20s vom 24.12.2026. 2 = auch der erneut gesendete
 // Befehl geht verloren (angenommen, nicht beobachtet).
-function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,store}={}){
+// farbe (v3.4.33): Anteil des Lichts je Farbkanal [R,G,B], linear.
+// ACHTUNG: Diese Kamera folgt exakt der sRGB-Kurve, die auch die App annimmt. Dass die
+// angezeigten Werte hier stimmen, sagt deshalb NICHTS ueber die Genauigkeit an einem
+// echten Handy - A17 und A20s folgen der Kurve nicht (s. KURVEN, HANDOFF Punkt 19).
+//
+// kurve (v3.4.33): statt der sRGB-Kurve die gemessene Helligkeit eines Handys.
+// licht=1 ist dann die Lampe aus den Protokollen vom 24.12.2026.
+const KURVEN={
+  // punkte: [Belichtung in 100 us, mittlere Bildhelligkeit Y in 8 Bit] bei ISO 100,
+  // Mittel aus den Diagnose-Protokollen (v3.4.30 und v3.4.31). rgb: mittlere Farbe der
+  // Kontrollbilder bei 16 ms. Angenommen, nicht gemessen: Gerade durch 0 und zwischen
+  // den Punkten, oberhalb des letzten Punkts geht es mit dessen Steigung weiter, mehr
+  // Licht wirkt wie laengere Belichtung, und bei farbigem Licht gilt die Kurve je Kanal.
+  A17:{punkte:[[0,0],[40,16.4],[100,52.9],[160,88.7],[200,103]],rgb:[102,85,68]},
+  A20s:{punkte:[[0,0],[40,1.8],[160,53.8],[300,97.1],[600,156.9]],rgb:[99,42,0.7]}};
+function kurvenWert(punkte,x){
+  let i=1;while(i<punkte.length-1&&x>punkte[i][0]) i++;
+  const [x0,y0]=punkte[i-1],[x1,y1]=punkte[i];
+  return Math.min(255,Math.max(0,y0+(y1-y0)*(x-x0)/(x1-x0)));
+}
+function kurvenZeit(punkte,y){let x=0;while(x<5000&&kurvenWert(punkte,x)<y) x++;return x;}
+function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,farbe=null,kurve=null,store}={}){
   const K=4*1284*0.0185;                                          // PPFD = Ylin*K/(ISO*t), Profil Sonnenlicht
   const pixel=y=>{y=Math.min(1,Math.max(0,y));return Math.round(255*(y<=0.0031308?12.92*y:1.055*Math.pow(y,1/2.4)-0.055));};
-  let licht=0,app=null,weg=0;const soll={auto:true,zeit:333,iso:100};
-  const zeit=()=>soll.auto?Math.min(333,Math.max(0.13,0.29*K/(Math.max(licht,1e-6)*100)/1e-4)):soll.zeit;   // 100 us
-  const bild=()=>{const v=pixel(licht*(soll.auto?100:soll.iso)*zeit()*1e-4/K);return [v,v,v];};
+  let licht=0,app=null,weg=0,steht=false;const soll={auto:true,zeit:333,iso:100};
+  const autoZeit=kurve?kurvenZeit(kurve.punkte,155):0.29*K/100/1e-4;   // bei licht=1
+  const zeit=()=>soll.auto?Math.min(333,Math.max(0.13,autoZeit/Math.max(licht,1e-6))):soll.zeit;   // 100 us
+  const bild=()=>{
+    const h=licht*(soll.auto?100:soll.iso)*zeit();
+    if(!kurve) return (farbe||[1,1,1]).map(w=>pixel(w*h*1e-4/K));
+    if(farbe) return farbe.map(w=>Math.round(kurvenWert(kurve.punkte,w*h/100)));
+    const [r,g,b]=kurve.rgb,y=kurvenWert(kurve.punkte,h/100)/(0.299*r+0.587*g+0.114*b);
+    return kurve.rgb.map(c=>Math.min(255,Math.round(c*y)));
+  };
   const cam={caps:manuell?{exposureMode:['continuous','manual'],exposureTime:{min:0.13196,max},iso:{min:100,max:800},
       ...(verloren?{whiteBalanceMode:['continuous','manual'],colorTemperature:{min:2850,max:7000,step:50}}:{})}:{},
     settings:{exposureMode:'continuous',exposureTime:333,iso:100},
@@ -168,12 +197,13 @@ function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,s
   app=makeApp({cam,store});
   app.licht=p=>{licht=p;if(!verzug) app.setFrame(bild());};
   app.belichtung=()=>zeit()*1e-4;
+  app.einfrieren=ja=>{steht=ja;};                                 // nur mit verzug: Kamera liefert keine Bilder mehr
   if(verzug){
     let rufe=[],nr=0;const unterwegs=[],spaeter=app.ev('setTimeout'),video=app.el('videoFeed');
     video.readyState=0;                                           // bis zum ersten Bild, wie im Browser
     video.requestVideoFrameCallback=cb=>{rufe.push(cb);return rufe.length;};
-    const takt=()=>{unterwegs.push(bild());spaeter(()=>{
-      if(unterwegs.length>verzug){
+    const takt=()=>{if(!steht) unterwegs.push(bild());spaeter(()=>{
+      if(!steht&&unterwegs.length>verzug){
         app.setFrame(unterwegs.shift());nr++;
         if(nr===1){video.readyState=4;video.dispatch('loadeddata');}
         const r=rufe;rufe=[];r.forEach(f=>f(app.ev('performance.now()'),{presentedFrames:nr,mediaTime:nr/fps}));
@@ -197,7 +227,7 @@ const protokoll=app=>app.ev('diagLog');
 
 console.log('== Anzeige nach dem Einschwingen ==');
 
-await t('REGRESSION: erster angezeigter Wert ist der Messwert - kein Hochlaufen von 0 (Software und Manuell)', async()=>{
+await t('REGRESSION: erster angezeigter Wert ist der Messwert - kein Hochlaufen von 0 (im Software-Modus gar keine Zahl)', async()=>{
   for(const [name,cam] of [['Software',SW_MIT_MELDUNG()],['Manuell',MANUELL()]]){
     const app=makeApp({cam});
     const hs=await app.start();
@@ -206,7 +236,8 @@ await t('REGRESSION: erster angezeigter Wert ist der Messwert - kein Hochlaufen 
     assert.strictEqual(app.txt('ppfdVal'),'–––',name+': vor Ende des Einschwingens darf nichts stehen');
     for(let i=1;i<=5;i++){
       await app.frames(1);
-      nahe(zahl(app.txt('ppfdVal')),app.raw(),0.02,name+' Frame +'+i+':');
+      if(name==='Manuell') nahe(zahl(app.txt('ppfdVal')),app.raw(),0.02,name+' Frame +'+i+':');
+      else assert.strictEqual(app.txt('ppfdVal'),'–––',name+': Platzhalter zeigt eine Zahl'); // v3.4.33
     }
   }
 });
@@ -228,7 +259,9 @@ await t('REGRESSION: keine Prozentzahl, abgedunkelt, Kalibrieren und Trainingspu
   await app.start();await app.frames(EINSCHWINGEN+60);
   assert.ok(/Keine Messung/.test(app.txt('uncertaintyVal')),'Zeile: '+app.txt('uncertaintyVal'));
   assert.ok(!/±/.test(app.txt('uncertaintyVal')),'trotzdem eine Prozentzahl: '+app.txt('uncertaintyVal'));
-  assert.strictEqual(app.el('ppfdVal').style.opacity,'0.4','Zahl sieht aus wie ein Messwert');
+  assert.strictEqual(app.txt('ppfdVal'),'–––','Platzhalter zeigt eine Zahl');
+  assert.strictEqual(app.txt('luxVal'),'–','Lux aus einem Platzhalter');
+  assert.strictEqual(app.el('ppfdVal').style.opacity,'0.4');
   assert.ok(/Platzhalter/.test(app.txt('zoneBadge')),'Abzeichen: '+app.txt('zoneBadge'));
   assert.ok(/12h: – · 18h: –/.test(app.txt('dliVal')),'DLI aus einem Platzhalter hochgerechnet: '+app.txt('dliVal'));
   const m1=app.kalibrieren(500);
@@ -248,7 +281,7 @@ await t('REGRESSION v3.4.31: Auto-Belichtung MIT gemeldeter Zeit und ISO ist ebe
   const app=androidKamera({manuell:false});
   app.licht(20);await app.start();
   const zahlen=[];
-  for(const p of [20,300,1200]){app.licht(p);await app.lauf(13);zahlen.push(app.txt('ppfdVal'));}
+  for(const p of [20,300,1200]){app.licht(p);await app.lauf(13);zahlen.push(Math.round(app.raw()));assert.strictEqual(app.txt('ppfdVal'),'–––','Zahl trotz Auto-Belichtung');}
   assert.strictEqual(new Set(zahlen).size,1,'Testaufbau: Automatik haelt die Bildhelligkeit nicht konstant: '+zahlen);
   assert.ok(app.cam.settings.exposureTime>0&&app.cam.settings.iso>0,'Testaufbau: Kamera nennt keine Werte');
   assert.ok(/^Keine Messung: .*keine feste Belichtung/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
@@ -726,8 +759,7 @@ await t('Clip-Stufe, Schwarzbild, Stopp und Meldungen landen im Protokoll', asyn
 await t('Export: gueltiges JSON mit Version und allen Eintraegen; Ringpuffer begrenzt', async()=>{
   const app=makeApp({cam:MANUELL()});await app.start();await app.frames(EINSCHWINGEN+20);
   const j=JSON.parse(app.ev('diagExportText()'));
-  assert.ok('version' in j.meta,'Version fehlt in meta'); // Wert: aus <title>, in der Attrappe leer
-  assert.ok(/const diagExportText|function diagExportText/.test(src)&&/document\.title/.test(src.slice(src.indexOf('function diagExportText'),src.indexOf('function exportDiagnostics'))));
+  assert.strictEqual(j.meta.version,VERSION);
   assert.strictEqual(j.eintraege.length,protokoll(app).length);
   assert.ok(j.meta.protokollStart);
   const max=app.ev('DIAG_MAX');
@@ -1129,6 +1161,230 @@ await t('Nach dem Stopp ist "–––" nicht mehr abgedunkelt', async()=>{
   app.ev('stopCamera()');
   assert.strictEqual(app.txt('ppfdVal'),'–––');
   assert.strictEqual(app.el('ppfdVal').style.opacity,'');
+});
+
+console.log('== v3.4.33: Belichtung nach dem hellsten Farbkanal ==');
+const FARBEN={weiss:[1,1,1],blau:[0,0,1],rot:[1,0.05,0.02],blurple:[1,0.05,1]};
+// Geprueft wird nur, was ohne echte Kamera pruefbar ist: Ist nach dem Start kein Kanal
+// ausgebrannt, liegt der hellste im Zielband, reicht das Signal? NICHT der PPFD-Wert.
+async function belichtungPasst(app,wo){
+  const hs=await app.start();
+  assert.strictEqual(hs.constraintsApplied,true,wo+'nicht Manuell: '+app.txt('debugExpVal'));
+  await app.frames(30);
+  assert.strictEqual(app.txt('clippingVal'),'OK',wo+'uebersteuert nach dem Start: '+app.txt('debugExpVal'));
+  const kanal=app.ev('Math.max(lastFrameSnapshot.avgR_gamma,lastFrameSnapshot.avgG_gamma,lastFrameSnapshot.avgB_gamma)');
+  assert.ok(kanal>=25&&kanal<=220,wo+'hellster Kanal '+kanal);
+  assert.strictEqual(app.txt('signalVal'),'OK',wo+'gut belichtet, aber Signal '+app.txt('signalVal'));
+  assert.ok(!/clip↓/.test(app.txt('debugExpVal')),wo+'erst die Notbremse hat es gerichtet: '+app.txt('debugExpVal'));
+}
+await t('REGRESSION: Blau, Rot und Blurple starten ohne ausgebrannten Kanal (sRGB-Testkamera; keine Aussage zur Genauigkeit)', async()=>{
+  for(const [name,farbe] of Object.entries(FARBEN)) for(const licht of [20,200,800,1500]){
+    const app=androidKamera({farbe});app.licht(licht);
+    await belichtungPasst(app,name+' '+licht+': ');
+  }
+});
+await t('REGRESSION: dasselbe mit den gemessenen Kurven von A17 und A20s', async()=>{
+  for(const [geraet,kurve] of Object.entries(KURVEN)) for(const [name,farbe] of Object.entries(FARBEN)) for(const licht of [1,10,100]){
+    const app=androidKamera({kurve,farbe});app.licht(licht);
+    await belichtungPasst(app,geraet+', '+name+', '+licht+'fach: ');
+  }
+});
+await t('Die Kurven-Kamera gibt die Protokolle wieder - und ist nicht linear', async()=>{
+  // Handwerte aus den Protokollen vom 24.12.2026 (y bei 4 und 16 ms). Faellt dieser
+  // Test, stimmt die Testkamera nicht mehr mit den Messungen ueberein.
+  for(const [geraet,[y4min,y4max],[y16min,y16max],faktorMin] of [['A17',[16.3,16.5],[88.2,89.2],15],['A20s',[1.5,2.5],[51.5,56.1],40]]){
+    const app=androidKamera({kurve:KURVEN[geraet]});app.licht(1);
+    const hs=await app.start(),h=protokoll(app).filter(e=>e.typ==='helligkeit');
+    assert.strictEqual(hs.exposureTuneTrail,'40→160',geraet+': '+app.txt('debugExpVal'));
+    const y4=h.find(e=>e.gemeldet.exposureTime===40&&e.neueBilderSeitBefehl===null&&e.y<25).y,y16=h.filter(e=>e.gemeldet.exposureTime===160).pop().y;
+    assert.ok(y4>=y4min-0.5&&y4<=y4max+0.5,geraet+' bei 4 ms: '+y4);
+    assert.ok(y16>=y16min-0.5&&y16<=y16max+0.5,geraet+' bei 16 ms: '+y16);
+    const lin=v=>app.ev('srgbInverseEOTF('+v+'/255)');
+    assert.ok(lin(y16)/lin(y4)>faktorMin,geraet+': 4fache Zeit gibt nach der sRGB-Kurve nur '+(lin(y16)/lin(y4)).toFixed(1)+'fach');
+  }
+});
+await t('Protokoll: "y" bleibt die Augenhelligkeit (mit aelteren Protokollen vergleichbar), "kanal" ist der Regelwert', async()=>{
+  const app=androidKamera({farbe:FARBEN.blau});app.licht(800);await app.start();
+  const h=protokoll(app).filter(e=>e.typ==='helligkeit').pop();
+  nahe(h.y,0.114*h.kanal,0.02,'y:');
+  assert.ok(new RegExp('Kanal='+h.kanal.toFixed(1)).test(app.txt('debugExpVal')),app.txt('debugExpVal')+' / '+h.kanal);
+});
+await t('Neuversuch unter blauem Licht: "genug Licht" misst sich am selben Kanal wie die Einstellung', async()=>{
+  const app=androidKamera({farbe:FARBEN.blau});app.licht(0);
+  const hs=await app.start();assert.strictEqual(hs.constraintsApplied,false,'Testaufbau');
+  app.licht(100);await app.lauf(25);
+  assert.strictEqual(app.txt('hardwareVal'),'Manuell','kein Neuversuch: '+app.txt('uncertaintyVal'));
+});
+
+console.log('== v3.4.33: Stehendes Kamerabild ==');
+const uhrLauf=async(app,sekunden)=>{for(let i=0;i<sekunden*30;i++){await app.frames(1);await app.advance(0);}};
+await t('REGRESSION: Bild friert ein - kein Messwert, alles gesperrt, danach ohne Altlast weiter', async()=>{
+  const app=androidKamera({verzug:3});app.licht(500);await app.start();await uhrLauf(app,12);
+  stimmt(app,500,'vorher:');
+  app.einfrieren(true);app.licht(50);await uhrLauf(app,1.5);
+  assert.notStrictEqual(app.txt('ppfdVal'),'–––','kurzer Aussetzer von 1,5 s gilt schon als Stillstand');
+  await uhrLauf(app,1.5);
+  assert.strictEqual(app.txt('ppfdVal'),'–––');
+  assert.ok(/steht/.test(app.txt('zoneBadge')),app.txt('zoneBadge'));
+  assert.ok(/^Keine Messung/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
+  assert.ok(/12h: – · 18h: –/.test(app.txt('dliVal')));
+  assert.strictEqual(app.txt('reliabilityVal'),'–','Messqualitaet '+app.txt('reliabilityVal'));
+  assert.strictEqual(app.el('qualityStatus').style.display,'none','"Stabilitaet" steht noch da');
+  const msg=[app.ev('CAMERA_STALL_MSG')];
+  assert.strictEqual(app.toasts.filter(x=>x===msg[0]).length,1,'Meldung nicht genau einmal');
+  assert.deepStrictEqual(app.kalibrieren(500),msg);assert.deepStrictEqual(app.kalibKeys(),[]);
+  assert.deepStrictEqual(app.trainingspunkt(500),msg);assert.strictEqual(app.punkte().length,0);
+  const n=app.toasts.length;await app.ev('measureBlackLevel()');assert.deepStrictEqual(app.toasts.slice(n),msg);
+  app.ev('openCalibModal()');assert.strictEqual(app.txt('currentRawVal'),'–––');app.ev('closeCalibModal()');
+  await uhrLauf(app,5);
+  assert.ok(protokoll(app).filter(e=>e.typ==='zustand'&&e.stillstand).length>=4,'Luecke im Protokoll');
+  // Weiter geht es mit dem neuen Licht - auch der erste Wert darf nichts vom alten haben.
+  app.einfrieren(false);let erster=null;
+  for(let i=0;i<60&&erster===null;i++){await uhrLauf(app,1/30);const z=zahl(app.txt('ppfdVal'));if(Number.isFinite(z)) erster=z;}
+  nahe(erster,50,0.05,'erster Wert danach:');
+  await uhrLauf(app,2);stimmt(app,50,'danach:');
+  assert.strictEqual(app.el('qualityStatus').style.display,'block');
+  assert.deepStrictEqual(protokoll(app).filter(e=>e.typ==='kamerastillstand').map(e=>e.steht),[true,false]);
+  app.kalibrieren(50);assert.strictEqual(app.kalibKeys().length,1,'Sperre bleibt haengen');
+});
+await t('Kein Fehlalarm: Browser meldet keine Bilder mehr, das Bild lebt aber (z.B. Video nicht sichtbar)', async()=>{
+  const app=androidKamera({verzug:3});app.licht(500);await app.start();await uhrLauf(app,12);
+  app.einfrieren(true);
+  for(let i=0;i<150;i++){const v=126+(i>>1)%3;app.setFrame([v,v,v]);await uhrLauf(app,1/30);}
+  assert.notStrictEqual(app.txt('ppfdVal'),'–––');assert.strictEqual(app.ev('camStall.active'),false);
+});
+await t('Kein Fehlalarm: abgedeckte Linse bei laufender Kamera ist 0, kein Stillstand', async()=>{
+  const app=androidKamera({verzug:3});app.licht(73);await app.start();await uhrLauf(app,12);
+  app.licht(0);await uhrLauf(app,8);
+  assert.strictEqual(app.txt('ppfdVal'),'0.0');assert.strictEqual(app.ev('camStall.active'),false);
+});
+await t('Beendeter Track ist immer Stillstand; "muted" nur, wo der Browser keine Bilder zaehlt', async()=>{
+  const a=makeApp({cam:MANUELL()});await a.start();await a.frames(EINSCHWINGEN+20);
+  assert.ok(Number.isFinite(zahl(a.txt('ppfdVal'))),'Testaufbau');
+  a.tracks.at(-1).muted=true;await a.frames(2);assert.strictEqual(a.txt('ppfdVal'),'–––','muted');
+  a.tracks.at(-1).muted=false;await a.frames(30);assert.ok(Number.isFinite(zahl(a.txt('ppfdVal'))),'kommt nicht zurueck');
+  a.tracks.at(-1).readyState='ended';await a.frames(2);assert.strictEqual(a.txt('ppfdVal'),'–––','ended');
+  const b=androidKamera({verzug:3});b.licht(73);await b.start();await uhrLauf(b,12);
+  b.tracks.at(-1).muted=true;await uhrLauf(b,1);stimmt(b,73,'muted, aber es kommen Bilder:');
+});
+
+console.log('== v3.4.33: Flacker-Pruefung auch bei Pixel-Step 8 ==');
+const rand=(x,y)=>1-0.55*(((x-W/2)/(W/2))**2+((y-H/2)/(H/2))**2)/2;
+const grau=f=>(x,y)=>{const v=Math.round(f(x,y));return [v,v,v];};
+const step8=async bild=>{
+  const app=makeApp({cam:MANUELL()});await app.start();app.ev('updatePixelStep=()=>8');
+  app.setFrame(grau(bild));await app.frames(EINSCHWINGEN+30);
+  assert.strictEqual(app.ev('pixelStep'),8,'Testaufbau');
+  return app;
+};
+await t('Randabfall ohne Flackern warnt nicht (Step 8)', async()=>{
+  for(const [name,bild] of [['Randabfall',(x,y)=>180*rand(x,y)],['steiler Randabfall',(x,y)=>200*rand(x,y)**2],['Lichtfleck',(x,y)=>60+120*Math.exp(-(((x-90)/50)**2+((y-80)/50)**2))]]){
+    const app=await step8(bild);
+    assert.strictEqual(app.txt('flickerVal'),'Stabil',name+': '+app.txt('flickerVal'));
+    assert.notStrictEqual(app.el('flickerWarning').style.display,'block',name);
+  }
+});
+await t('REGRESSION: Streifen warnen auch bei Step 8, in beiden Richtungen, und die Warnung bleibt stehen', async()=>{
+  for(const [name,s] of [['senkrecht',(x)=>Math.sin(2*Math.PI*3*x/W)],['waagerecht',(x,y)=>Math.sin(2*Math.PI*3*y/H)]]){
+    const app=await step8((x,y)=>150*rand(x,y)*(1+0.12*s(x,y)));
+    for(let i=0;i<10;i++){
+      assert.strictEqual(app.txt('flickerVal'),'WARNUNG',name+', Sekunde '+i);
+      assert.strictEqual(app.el('flickerWarning').style.display,'block',name);
+      await app.frames(30);
+    }
+    assert.strictEqual(app.ev('lastFrameSnapshot.uniformityCV')>0,true);
+  }
+});
+await t('Die Flacker-Pruefung laeuft einmal je Sekunde und aendert den Messwert nicht', async()=>{
+  const app=await step8((x,y)=>180*rand(x,y));
+  const vorher=app.raw();
+  app.ev("var zaehler=0;const orig=analyzeFrame;analyzeFrame=function(...a){if(a[3]===4) zaehler++;return orig.apply(this,a);};globalThis.__z=()=>zaehler");
+  await app.frames(300);
+  const n=globalThis.__z();delete globalThis.__z;
+  assert.ok(n>=9&&n<=10,'in 10 s '+n+' Auswertungen mit Step 4');
+  assert.strictEqual(app.raw(),vorher);
+});
+
+console.log('== v3.4.33: Lichtquelle "Unbekannt" ==');
+const A20S_FARBE=[99,42,0.7];
+const autoApp=async(bild,store)=>{const app=makeApp({cam:MANUELL({exposureTime:160,iso:100,exposureMode:'manual'}),store});app.setFrame(bild);await app.start();await app.frames(EINSCHWINGEN+80);return app;};
+await t('REGRESSION: Farbe des A20s (99/42/0,7) heisst "Unbekannt", nicht "Natriumdampf"', async()=>{
+  const app=await autoApp(A20S_FARBE,{});
+  assert.strictEqual(app.txt('lightSourceVal'),'Unbekannt (fixiert)');
+  assert.strictEqual(app.txt('confVal'),'0%');
+  assert.strictEqual(app.txt('spectralFactorVal'),'×0.0185');
+  assert.ok(/±76 %.*Lichtquelle unbekannt/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
+  const s=app.ev('lastFrameSnapshot');
+  assert.strictEqual(s.lichtquelle,'UNKNOWN');assert.strictEqual(s.rechenProfil,'UNKNOWN');
+  assert.strictEqual(s.profilFaktor,0.0185);assert.strictEqual(s.profilUnsicherheit,0.15);
+});
+await t('Manuell gewaehltes Profil bleibt, was gewaehlt wurde - auch bei fremder Farbe', async()=>{
+  const app=await autoApp(A20S_FARBE,{ppfd_lightsrc_v1:'WHITE_LED'});
+  assert.strictEqual(app.ev('lastFrameSnapshot.lichtquelle'),'WHITE_LED');
+  assert.ok(!/unbekannt/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
+});
+await t('Alte Auto-Kalibrierung liest unveraendert weiter; nach Reset gilt die neue Basis', async()=>{
+  // Rohwert, den v3.4.32 fuer diese Farbe bildete: Gewichte und Faktor von Natriumdampf.
+  const neu=(await autoApp(A20S_FARBE,{})).raw();
+  const s=(await autoApp(A20S_FARBE,{})).ev('lastFrameSnapshot');
+  const alt=neu*(s.avgR_lin*0.55+s.avgG_lin*0.40+s.avgB_lin*0.05)*0.0122/((s.avgR_lin*0.33+s.avgG_lin*0.34+s.avgB_lin*0.33)*0.0185);
+  assert.ok(Math.abs(alt/neu-1)>0.03,'Testaufbau: beide Basen gleich');
+  const key='ppfd_calib2_v1_user_AUTO';
+  for(const [name,store] of [
+    ['v3.4.32',{[key]:JSON.stringify({p1:{raw:alt,ref:100,iso:100,exp:0.016,bl:0},p2:null,isoModel:2})}],
+    ['vor v3.4.3',{ppfd_calib2_v1_user:JSON.stringify({p1:{raw:alt,ref:100},p2:null,isoModel:2})}]]){
+    const app=await autoApp(A20S_FARBE,store);
+    nahe(app.raw(),alt,1e-6,name+' Rohwert:');
+    assert.strictEqual(app.txt('ppfdVal'),'100',name);
+    assert.strictEqual(app.txt('lightSourceVal'),'Unbekannt (fixiert)',name);
+    assert.strictEqual(app.ev('lastFrameSnapshot.rechenProfil'),'SODIUM_HPS',name);
+    // Neuer Punkt, solange die alte Basis gilt: Er gehoert zu ihr, auch nach dem Neustart.
+    app.kalibrieren(80);
+    if(name==='vor v3.4.3'){
+      assert.strictEqual(JSON.parse(store[key]).autoModel,1);
+      await app.frames(60);assert.strictEqual(app.txt('ppfdVal'),'80',name);
+      const wieder=await autoApp(A20S_FARBE,store);assert.strictEqual(wieder.txt('ppfdVal'),'80',name+' nach Neustart');
+    }
+    app.ev('resetCalibration()');
+    assert.ok(/gewechselt|gemittelt/.test(app.kalibrieren(100).join(' ')),'Kalibrieren mit Rohwerten der alten Basis: '+app.toasts.at(-1));
+    await app.frames(80);
+    nahe(app.raw(),neu,1e-6,name+' Rohwert nach Reset:');
+    app.kalibrieren(100);await app.frames(60);
+    assert.strictEqual(JSON.parse(store[key]).autoModel,2,name);
+    assert.strictEqual(app.txt('ppfdVal'),'100',name+' neu kalibriert');
+    assert.strictEqual(app.ev('lastFrameSnapshot.rechenProfil'),'UNKNOWN',name);
+  }
+});
+await t('Zweiter Punkt zu einer alten Auto-Kalibrierung bleibt auf deren Basis', async()=>{
+  const key='ppfd_calib2_v1_user_AUTO',store={[key]:JSON.stringify({p1:{raw:0.5,ref:10,iso:100,exp:0.016,bl:0},p2:null,isoModel:2})};
+  const app=await autoApp([200,85,1],store);app.kalibrieren(100);
+  const d=JSON.parse(store[key]);
+  assert.ok(d.p2,'Testaufbau: kein zweiter Punkt');assert.ok(!(d.autoModel>=2),'als neue Basis markiert: '+d.autoModel);
+  assert.strictEqual(app.ev('calibAutoLegacy'),true);
+});
+await t('Alte Auto-Kalibrierung unter Tageslicht: nichts aendert sich', async()=>{
+  const store={ppfd_calib2_v1_user_AUTO:JSON.stringify({p1:{raw:50,ref:100},p2:null,isoModel:2})};
+  const app=await autoApp([128,128,128],store);
+  assert.strictEqual(app.txt('lightSourceVal'),'Sonnenlicht (fixiert)');
+  nahe(zahl(app.txt('ppfdVal')),2*app.raw(),0.02);
+  assert.strictEqual(app.ev('lastFrameSnapshot.rechenProfil'),'SUNLIGHT');
+});
+
+console.log('== v3.4.33: App-Version und Diffusor im Datenpunkt ==');
+await t('Datenpunkt traegt Version und Diffusor; ohne Diffusor wird nicht gespeichert; Auswahl bleibt erhalten', async()=>{
+  const app=makeApp({cam:MANUELL()});await app.start();await app.frames(EINSCHWINGEN+60);
+  app.trainingspunkt(100);
+  const p=app.punkte()[0];
+  assert.strictEqual(p.appVersion,VERSION);assert.strictEqual(p.diffusor,'papier-1');
+  app.el('trainDiffusor').value='';app.ev('saveTrainPoint()');
+  assert.strictEqual(app.punkte().length,1,'ohne Diffusor gespeichert');
+  assert.ok(/Diffusor auswählen/.test(app.toasts.at(-1)),app.toasts.at(-1));
+  const neu=makeApp({store:app.store});assert.strictEqual(neu.el('trainDiffusor').value,'papier-1');
+});
+await t('Auswahlfeld und zulaessige Werte stimmen ueberein', async()=>{
+  const feld=html.match(/<select id="trainDiffusor"[\s\S]*?<\/select>/)[0];
+  const werte=[...feld.matchAll(/<option value="([^"]*)"/g)].map(m=>m[1]).filter(Boolean);
+  assert.deepStrictEqual(werte,makeApp().ev('TRAIN_DIFFUSORS'));
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');
