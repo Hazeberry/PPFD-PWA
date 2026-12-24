@@ -71,7 +71,9 @@ function makeApp(opts={}){
       }
       return els.get(id);
     },
-    createElement:()=>mkEl('_'),addEventListener(){},body:mkEl('body'),hidden:false,visibilityState:'visible'};
+    createElement:()=>mkEl('_'),addEventListener(ev,fn){(docHandlers[ev]=docHandlers[ev]||[]).push(fn);},
+    body:mkEl('body'),hidden:false,visibilityState:'visible'};
+  const docHandlers={};
   const audio=function(){this.state='running';this.currentTime=0;this.destination={};
     this.createOscillator=()=>({frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},start(){},stop(){}});
     this.createGain=()=>({gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}});};
@@ -79,10 +81,18 @@ function makeApp(opts={}){
   // Kamera: caps/settings wie getCapabilities()/getSettings(); onApply entscheidet,
   // ob und wie ein Stellbefehl wirkt (ein Treiber darf ihn ignorieren).
   const cam=Object.assign({caps:{},settings:{},applied:[],onApply:null},opts.cam||{});
-  const track={label:'TestCam',getCapabilities:()=>cam.caps,getSettings:()=>Object.assign({},cam.settings),
-    applyConstraints:async c=>{cam.applied.push(c);if(cam.onApply) await cam.onApply(c,cam,app);},stop(){}};
-  const stream={getVideoTracks:()=>[track],getTracks:()=>[track]};
-  const navigator={userAgent:'Node-Test',mediaDevices:{getUserMedia:async()=>stream}};
+  // Je Kamerastart ein eigener Track (v3.4.31): Ein gestoppter nimmt keine Befehle
+  // mehr an - so faellt auf, wenn ein abgebrochener Ablauf weiterstellt.
+  const neuerStream=()=>{
+    const track={label:'TestCam',readyState:'live',getCapabilities:()=>cam.caps,getSettings:()=>Object.assign({},cam.settings),
+      applyConstraints:async c=>{
+        if(track.readyState==='ended') throw Object.assign(new Error('Track beendet'),{name:'InvalidStateError'});
+        cam.applied.push(c);if(cam.onApply) await cam.onApply(c,cam,app);},
+      stop(){track.readyState='ended';}};
+    app.tracks.push(track);
+    return{getVideoTracks:()=>[track],getTracks:()=>[track]};
+  };
+  const navigator={userAgent:'Node-Test',mediaDevices:{getUserMedia:async()=>neuerStream()}};
   // requestAnimationFrame als Warteschlange wie im Browser (v3.4.28): Vorher
   // hielt die Attrappe nur EINEN Callback - jeder weitere rAF-Aufruf (etwa die
   // Balken-Animation in measureBlackLevel) verdraengte die Messschleife.
@@ -93,9 +103,12 @@ function makeApp(opts={}){
     src+';showError=function(m){__toast(m);};return {ev:(s)=>eval(s)};')(
     localStorage,document,window,navigator,{log(){},warn(){},error(){}},cb=>{const id=++rafSeq;raf.set(id,cb);return id;},id=>{raf.delete(id);},
     {now:()=>now},()=>{},()=>true,setTimeoutV,clearTimeoutV,m=>toasts.push(m));
-  const app={ev:api.ev,store,cam,toasts,setFrame,advance,
+  const app={ev:api.ev,store,cam,toasts,setFrame,advance,tracks:[],
     el:id=>document.getElementById(id),txt:id=>document.getElementById(id).textContent,
     async frames(n,fps=30){for(let i=0;i<n;i++){now+=1000/fps;const cbs=[...raf.values()];raf.clear();for(const cb of cbs) cb(now);await flush();}},
+    // Messschleife UND Uhr laufen lassen (frames() allein loest keine Timer aus).
+    async lauf(sekunden){for(let i=0;i<sekunden*6;i++){await app.frames(5);await app.advance(0);}},
+    sichtbar(ja){document.hidden=!ja;document.visibilityState=ja?'visible':'hidden';(docHandlers.visibilitychange||[]).forEach(fn=>fn());},
     async start(){
       let done=false;api.ev('startCamera()').then(()=>{done=true;},()=>{done=true;});
       for(let i=0;i<800&&!done;i++) await advance(50);
@@ -112,12 +125,58 @@ function makeApp(opts={}){
 }
 // Kamera-Typen
 const SW_OHNE_MELDUNG=()=>({caps:{},settings:{}});                               // z.B. iPhone: nichts einstellbar, nichts gemeldet
-const SW_MIT_MELDUNG=(iso=100)=>({caps:{},settings:{exposureTime:40,iso}});      // Auto-Belichtung, meldet Zeit und ISO
+const SW_MIT_MELDUNG=(iso=100)=>({caps:{},settings:{exposureTime:40,iso}});      // Auto-Belichtung, nennt Zeit und ISO (in Chrome: Zwischenspeicher)
 const folgsam=(c,cam)=>{for(const a of c.advanced||[]) for(const k of ['exposureTime','iso','exposureMode']) if(a[k]!==undefined) cam.settings[k]=a[k];};
 const MANUELL=(settings={exposureTime:40,iso:100,exposureMode:'manual'},caps={})=>({
   caps:Object.assign({exposureMode:['continuous','manual'],exposureTime:{min:1,max:10000},iso:{min:50,max:3200}},caps),
   settings:Object.assign({},settings),onApply:folgsam});
 const EINSCHWINGEN=300;
+// Android-Kamera, wie Chrome sie bedient - nach dem Quellcode nachgebaut
+// (VideoCaptureCamera2.java, image_capture.cc), NICHT an einem Geraet gemessen:
+//   - Im Auto-Modus regelt sie selbst auf gleiche Bildhelligkeit.
+//   - getSettings() nennt nach dem ersten Stellbefehl nur noch den zuletzt
+//     ANGEFORDERTEN Wert, auch wenn die Automatik laengst anders belichtet.
+//   - 'manual' wird als 'none' gemeldet.
+// licht(p): Licht in umol - die Formel der App ergibt bei richtiger Belichtung p.
+// verzug: so viele Aufnahmen sind unterwegs, bevor ein Befehl im Bild ankommt; die
+// Kamera laeuft dann im eigenen Takt und meldet echte Bilder ueber
+// requestVideoFrameCallback (fps begrenzt die Bildrate nach oben).
+// manuell:false = Geraet ohne feste Belichtung.
+function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,store}={}){
+  const K=4*1284*0.0185;                                          // PPFD = Ylin*K/(ISO*t), Profil Sonnenlicht
+  const pixel=y=>{y=Math.min(1,Math.max(0,y));return Math.round(255*(y<=0.0031308?12.92*y:1.055*Math.pow(y,1/2.4)-0.055));};
+  let licht=0,app=null;const soll={auto:true,zeit:333,iso:100};
+  const zeit=()=>soll.auto?Math.min(333,Math.max(0.13,0.29*K/(Math.max(licht,1e-6)*100)/1e-4)):soll.zeit;   // 100 us
+  const bild=()=>{const v=pixel(licht*(soll.auto?100:soll.iso)*zeit()*1e-4/K);return [v,v,v];};
+  const cam={caps:manuell?{exposureMode:['continuous','manual'],exposureTime:{min:0.13196,max},iso:{min:100,max:800}}:{},
+    settings:{exposureMode:'continuous',exposureTime:333,iso:100},
+    onApply:(c,k)=>{
+      for(const x of c.advanced||[]){
+        if(x.exposureMode) soll.auto=x.exposureMode==='continuous';
+        if(x.exposureTime) soll.zeit=x.exposureTime;
+        if(x.iso) soll.iso=x.iso;
+      }
+      k.settings={exposureMode:soll.auto?'continuous':'none',exposureTime:soll.zeit,iso:soll.iso};
+      if(!verzug) app.setFrame(bild());
+    }};
+  app=makeApp({cam,store});
+  app.licht=p=>{licht=p;if(!verzug) app.setFrame(bild());};
+  app.belichtung=()=>zeit()*1e-4;
+  if(verzug){
+    let rufe=[],nr=0;const unterwegs=[],spaeter=app.ev('setTimeout'),video=app.el('videoFeed');
+    video.readyState=0;                                           // bis zum ersten Bild, wie im Browser
+    video.requestVideoFrameCallback=cb=>{rufe.push(cb);return rufe.length;};
+    const takt=()=>{unterwegs.push(bild());spaeter(()=>{
+      if(unterwegs.length>verzug){
+        app.setFrame(unterwegs.shift());nr++;
+        if(nr===1){video.readyState=4;video.dispatch('loadeddata');}
+        const r=rufe;rufe=[];r.forEach(f=>f(app.ev('performance.now()'),{presentedFrames:nr,mediaTime:nr/fps}));
+      }
+      takt();},Math.max(1000/fps,zeit()/10));};
+    takt();
+  }
+  return app;
+}
 
 let pass=0,fail=0;
 async function t(name,fn){
@@ -126,6 +185,7 @@ async function t(name,fn){
 }
 const nahe=(a,b,rel,msg)=>assert.ok(Math.abs(a-b)<=rel*Math.abs(b),`${msg||''} ${a} gegen ${b} (Toleranz ${rel*100} %)`);
 const zahl=s=>Number(String(s).replace(',','.'));
+const protokoll=app=>app.ev('diagLog');
 
 (async()=>{
 
@@ -146,7 +206,7 @@ await t('REGRESSION: erster angezeigter Wert ist der Messwert - kein Hochlaufen 
 });
 
 await t('Wird von Beginn an gehalten, steht "–––" statt einer gehaltenen 0.0 - und danach der richtige Wert', async()=>{
-  const app=makeApp({cam:SW_MIT_MELDUNG()});
+  const app=makeApp({cam:MANUELL()});
   app.setFrame((x)=>x<W/2?[40,40,40]:[230,230,230]);          // stark ungleich ausgeleuchtet
   await app.start();await app.frames(EINSCHWINGEN+30);
   assert.strictEqual(app.txt('ppfdVal'),'–––');
@@ -155,7 +215,7 @@ await t('Wird von Beginn an gehalten, steht "–––" statt einer gehaltenen 0
   nahe(zahl(app.txt('ppfdVal')),app.raw(),0.02,'nach dem Halt:');   // nicht aus verworfenen Frames gesetzt
 });
 
-console.log('== Platzhalter-Wert: Auto-Belichtung ohne gemeldete Belichtung/ISO ==');
+console.log('== Platzhalter-Wert: Auto-Belichtung ist keine Messung ==');
 
 await t('REGRESSION: keine Prozentzahl, abgedunkelt, Kalibrieren und Trainingspunkt gesperrt', async()=>{
   const app=makeApp({cam:SW_OHNE_MELDUNG()});
@@ -178,8 +238,26 @@ await t('REGRESSION: keine Prozentzahl, abgedunkelt, Kalibrieren und Trainingspu
   assert.ok(/Platzhalter/.test(app.txt('zoneBadge')),'Halt ueberdeckt den Platzhalter: '+app.txt('zoneBadge'));
 });
 
-await t('Meldet die Kamera Belichtung und ISO, ist es eine Messung (Software-Modus bleibt nutzbar)', async()=>{
-  const app=makeApp({cam:SW_MIT_MELDUNG()});
+await t('REGRESSION v3.4.31: Auto-Belichtung MIT gemeldeter Zeit und ISO ist ebenso ein Platzhalter - die Zahl folgt dem Licht nicht', async()=>{
+  const app=androidKamera({manuell:false});
+  app.licht(20);await app.start();
+  const zahlen=[];
+  for(const p of [20,300,1200]){app.licht(p);await app.lauf(13);zahlen.push(app.txt('ppfdVal'));}
+  assert.strictEqual(new Set(zahlen).size,1,'Testaufbau: Automatik haelt die Bildhelligkeit nicht konstant: '+zahlen);
+  assert.ok(app.cam.settings.exposureTime>0&&app.cam.settings.iso>0,'Testaufbau: Kamera nennt keine Werte');
+  assert.ok(/^Keine Messung: .*keine feste Belichtung/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
+  assert.ok(/Platzhalter/.test(app.txt('zoneBadge')),app.txt('zoneBadge'));
+  assert.strictEqual(app.el('ppfdVal').style.opacity,'0.4','Zahl sieht aus wie ein Messwert');
+  assert.ok(/12h: – · 18h: –/.test(app.txt('dliVal')),app.txt('dliVal'));
+  assert.ok(/Platzhalter/.test(app.kalibrieren(100).join(' ')));
+  assert.ok(/Platzhalter/.test(app.trainingspunkt(100).join(' ')));
+  assert.deepStrictEqual(app.kalibKeys(),[],'Kalibrierung auf einen Platzhalter gespeichert');
+  assert.strictEqual(app.punkte().length,0,'Trainingspunkt aus einem Platzhalter gespeichert');
+  assert.strictEqual(protokoll(app).filter(e=>e.typ==='neuversuch').length,0,'Neuversuch auf einem Geraet ohne feste Belichtung');
+});
+
+await t('Manuell-Modus mit gemeldeter Belichtung und ISO ist eine Messung: Prozentzahl, kalibrierbar, Datenpunkt', async()=>{
+  const app=makeApp({cam:MANUELL()});
   await app.start();await app.frames(EINSCHWINGEN+60);
   assert.ok(/^Unsicherheit ±\d+ %/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
   assert.ok(!/nicht gemeldet/.test(app.txt('uncertaintyVal')));
@@ -189,6 +267,7 @@ await t('Meldet die Kamera Belichtung und ISO, ist es eine Messung (Software-Mod
   app.trainingspunkt(100);
   const p=app.punkte()[0];
   assert.strictEqual(p.belichtungGemeldet,1);assert.strictEqual(p.isoGemeldet,1);
+  assert.strictEqual(p.hardwareMode,'manuell');
   assert.strictEqual(p.isoModell,2,'Rohwert-Basis fehlt im Datenpunkt');
 });
 
@@ -212,6 +291,11 @@ await t('REGRESSION: Kamera ignoriert alle Stellbefehle und meldet continuous ->
   const hs=await app.start();
   assert.strictEqual(hs.constraintsApplied,false,'ignorierende Kamera als Manuell akzeptiert');
   assert.strictEqual(hs.fallbackMode,'exposure-mode-unconfirmed');
+  // v3.4.31: Belichtung und ISO sind hier "gemeldet" - eine Messung ist es trotzdem nicht.
+  assert.strictEqual(hs.exposureReported&&hs.isoReported,true,'Testaufbau: nichts gemeldet');
+  await app.frames(20);
+  assert.strictEqual(app.ev('exposureStatus(hardwareSettings).placeholder'),true);
+  assert.ok(/Platzhalter/.test(app.kalibrieren(100).join(' ')));
 });
 
 await t('REGRESSION: ... auch wenn waehrend des Verify-Schritts das Licht wechselt (150 -> 100)', async()=>{
@@ -243,18 +327,39 @@ await t('Folgsame Kamera wird als Manuell erkannt (Gegenprobe)', async()=>{
 
 console.log('== Kalibrieren: Software-Gain, Fenster-Median, Profilwechsel, Q-Gate ==');
 
-await t('REGRESSION: Software-Gain 2,00x sperrt das Kalibrieren; bei 1,00x uebersteht die Kalibrierung den Neustart', async()=>{
+await t('Software-Gain: Der Regler wirkt nur im Auto-Modus und nur auf den Platzhalter - gespeichert wird nichts', async()=>{
   const app=makeApp({cam:SW_MIT_MELDUNG()});
   await app.start();await app.frames(EINSCHWINGEN+60);
   app.el('gainSlider').dispatch('input',{target:{value:'2.0'}});
   await app.frames(60);
-  const m=app.kalibrieren(100);
-  assert.deepStrictEqual(app.kalibKeys(),[],'Kalibrierung mit eingerechnetem Regler gespeichert');
-  assert.ok(/Software-Gain/.test(m.join(' ')),'Meldung: '+m);
-  assert.strictEqual(app.trainingspunkt(100).some(x=>/Software-Gain/.test(x)),true);
-  assert.strictEqual(app.punkte().length,0);
-  app.el('gainSlider').dispatch('input',{target:{value:'1.0'}});
-  await app.frames(60);
+  app.kalibrieren(100);app.trainingspunkt(100);
+  assert.deepStrictEqual(app.kalibKeys(),[]);assert.strictEqual(app.punkte().length,0);
+  assert.ok(app.el('gainControl').classList.contains('visible'));
+  const m=makeApp({cam:MANUELL()});await m.start();
+  assert.ok(!m.el('gainControl').classList.contains('visible'),'Regler im Manuell-Modus sichtbar');
+});
+
+await t('Auto-Modus kurz nach dem Start: Platzhalter-Meldung statt "warten, bis der Messwert angezeigt wird"', async()=>{
+  const app=makeApp({cam:SW_MIT_MELDUNG()});
+  await app.start();await app.frames(5);
+  assert.strictEqual(app.ev('settleTimer.settled'),false,'Testaufbau: schon eingeschwungen');
+  for(const m of [app.kalibrieren(100),app.trainingspunkt(100)]) assert.deepStrictEqual(m,[app.ev('EXPOSURE_PLACEHOLDER_MSG')]);
+  const man=makeApp({cam:MANUELL()});await man.start();await man.frames(5);
+  assert.deepStrictEqual(man.kalibrieren(100),[man.ev('SETTLE_WAIT_MSG')],'im Manuell-Modus stimmt der Rat zu warten');
+});
+
+await t('Zweite Sicherung: Waere der Gain doch einmal aktiv, sperrt er Kalibrierung und Trainingspunkt weiter', async()=>{
+  const app=makeApp({cam:MANUELL()});
+  await app.start();await app.frames(EINSCHWINGEN+60);
+  app.ev('useSoftwareGain=true;gainController.setGain(2)');await app.frames(60);
+  assert.ok(/Software-Gain/.test(app.kalibrieren(100).join(' ')));
+  assert.ok(/Software-Gain/.test(app.trainingspunkt(100).join(' ')));
+  assert.deepStrictEqual(app.kalibKeys(),[]);assert.strictEqual(app.punkte().length,0);
+});
+
+await t('Kalibrierung uebersteht den Neustart: gleiche Anzeige am selben Licht', async()=>{
+  const app=makeApp({cam:MANUELL()});
+  await app.start();await app.frames(EINSCHWINGEN+60);
   app.kalibrieren(100);
   assert.strictEqual(app.kalibKeys().length,1);
   await app.frames(120);
@@ -274,24 +379,6 @@ await t('REGRESSION: ein Ausreisser-Frame im Moment des Klicks landet nicht in d
   nahe(p1.raw,ruhig,0.005,'kalibriert auf');
   assert.strictEqual(p1.iso,100,'ISO des Punkts nicht gespeichert');
   assert.ok(p1.exp>0,'Belichtungszeit des Punkts nicht gespeichert');
-});
-
-await t('REGRESSION: Auto-Belichtung regelt zwischen zwei Abfragen nach - der verfaelschte Rohwert wird nie Kalibrierpunkt', async()=>{
-  const cam=SW_MIT_MELDUNG();cam.settings.exposureTime=100;
-  const app=makeApp({cam});
-  await app.start();await app.frames(EINSCHWINGEN+60);
-  const ruhig=app.raw();
-  // Licht unveraendert, Kamera verdoppelt die Belichtung: Bild doppelt so hell
-  // (linear), die App erfaehrt die neue Zeit erst bei der naechsten Abfrage.
-  cam.settings.exposureTime=200;app.setFrame([175,175,175]);
-  await app.frames(4);
-  assert.ok(app.raw()>ruhig*1.7,'Testaufbau: Rohwert im Abfrage-Verzug nicht verfaelscht ('+app.raw()+' gegen '+ruhig+')');
-  app.kalibrieren(100);
-  const k=app.kalibKeys();
-  if(k.length) nahe(JSON.parse(app.store[k[0]]).p1.raw,ruhig,0.03,'im Verzug kalibriert auf');
-  await app.frames(80);                                        // Abfrage ist durch, Fenster wieder sauber
-  app.ev('resetCalibration()');app.kalibrieren(100);
-  nahe(JSON.parse(app.store[app.kalibKeys()[0]]).p1.raw,ruhig,0.03,'danach kalibriert auf');
 });
 
 await t('Lichtwechsel kurz vor dem Klick: erst "schwankt noch", dann der NEUE Wert', async()=>{
@@ -353,7 +440,7 @@ const ZWEI_PUNKT_NEG_OFFSET=()=>JSON.stringify({p1:{raw:200,ref:100},p2:{raw:400
 await t('REGRESSION: schwarzer Frame (Rohwert exakt 0) meldet die Null-Zone - Zeile und Datenpunkt', async()=>{
   const app=makeApp({cam:MANUELL(),store:{'ppfd_calib2_v1_user_AUTO':ZWEI_PUNKT_NEG_OFFSET()}});
   await app.start();await app.frames(EINSCHWINGEN+20);
-  app.setFrame([0,0,0]);await app.frames(60);                  // < 90 Frames: vor dem Schwarzbild-Rueckfall
+  app.setFrame([0,0,0]);await app.frames(200);                 // laenger als die 90 Frames, nach denen bis v3.4.30 auf Auto geschaltet wurde
   assert.strictEqual(app.raw(),0);
   assert.ok(/Null-Zone/.test(app.txt('calibRangeVal')),'Warnzeile: "'+app.txt('calibRangeVal')+'"');
   assert.strictEqual(app.ev('lastFrameSnapshot.calibBereich'),'zero-zone');
@@ -362,6 +449,7 @@ await t('REGRESSION: schwarzer Frame (Rohwert exakt 0) meldet die Null-Zone - Ze
 });
 
 const ALT_OHNE_ISO_MODELL=()=>JSON.stringify({p1:{raw:50,ref:100},p2:null});
+const MANUELL_ISO_1000=()=>MANUELL(undefined,{iso:{min:1000,max:3200}});       // kleinste ISO liegt im betroffenen Band
 
 await t('REGRESSION: Altkalibrierung im Manuell-Modus bei ISO 100 - keine Warnung, kein Toast, Wert unveraendert', async()=>{
   const app=makeApp({cam:MANUELL(),store:{'ppfd_calib2_v1_user_AUTO':ALT_OHNE_ISO_MODELL()}});
@@ -374,7 +462,7 @@ await t('REGRESSION: Altkalibrierung im Manuell-Modus bei ISO 100 - keine Warnun
 });
 
 await t('Altkalibrierung bei ISO 1000: Warnung mit der tatsaechlichen Abweichung, genau eine Meldung', async()=>{
-  const app=makeApp({cam:SW_MIT_MELDUNG(1000),store:{'ppfd_calib2_v1_user_AUTO':ALT_OHNE_ISO_MODELL()}});
+  const app=makeApp({cam:MANUELL_ISO_1000(),store:{'ppfd_calib2_v1_user_AUTO':ALT_OHNE_ISO_MODELL()}});
   await app.start();await app.frames(EINSCHWINGEN+120);
   assert.ok(/Altkalibrierung: bei ISO 1000 \+5 %/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
   assert.strictEqual(app.toasts.filter(x=>/ISO-Kurve/.test(x)).length,1);
@@ -382,8 +470,8 @@ await t('Altkalibrierung bei ISO 1000: Warnung mit der tatsaechlichen Abweichung
 });
 
 await t('Neu kalibriert: Altpunkt wird nicht mit dem neuen gemischt, Warnung verschwindet', async()=>{
-  const app=makeApp({cam:SW_MIT_MELDUNG(1000),store:{'ppfd_calib2_v1_user_AUTO':JSON.stringify({p1:{raw:3,ref:100},p2:null})}});
-  app.cam.settings.exposureTime=10;                            // heller Rohwert, damit kalibrierbar
+  const app=makeApp({cam:MANUELL_ISO_1000(),store:{'ppfd_calib2_v1_user_AUTO':JSON.stringify({p1:{raw:3,ref:100},p2:null})}});
+  app.setFrame([200,200,200]);                                 // heller Rohwert, damit kalibrierbar
   await app.start();await app.frames(EINSCHWINGEN+60);
   const m=app.kalibrieren(100);
   const d=JSON.parse(app.store['ppfd_calib2_v1_user_AUTO']);
@@ -526,17 +614,16 @@ await t('Profilunabhaengige Altkalibrierung MIT Punkten: Liste zeigt die Punkte,
   assert.ok(app.store['ppfd_calib2_v1_user'],'Altkalibrierung veraendert');
 });
 
-await t('isoGesteuert ist nach einem Rueckfall auf Auto-Belichtung 0', async()=>{
-  const app=makeApp({cam:MANUELL()});
-  await app.start();await app.frames(EINSCHWINGEN+20);
-  assert.strictEqual(app.ev('lastFrameSnapshot.isoGesteuert'),1);
-  await app.ev("revertToAutoExposure('test')");
-  await app.frames(EINSCHWINGEN+20);
+await t('isoGesteuert ist nach gescheiterter Belichtungs-Einstellung 0 - die Automatik regelt die ISO wieder selbst', async()=>{
+  const app=androidKamera();app.licht(0);                        // Linse abgedeckt: Rampe laeuft ins Leere
+  const hs=await app.start();await app.frames(20);
+  assert.strictEqual(hs.isoControlled,true,'Testaufbau: ISO wurde nicht gesetzt');
+  assert.strictEqual(app.ev('lastFrameSnapshot.hardwareMode'),'software');
   assert.strictEqual(app.ev('lastFrameSnapshot.isoGesteuert'),0);
 });
 
 await t('ISO gesteuert: Kamera mit ISO-Steuerung 1, ohne 0 - im Datenpunkt', async()=>{
-  for(const [cam,erwartet] of [[MANUELL(),1],[MANUELL({exposureTime:40,exposureMode:'manual'},{iso:undefined}),0],[SW_MIT_MELDUNG(),0]]){
+  for(const [cam,erwartet] of [[MANUELL(),1],[MANUELL({exposureTime:40,exposureMode:'manual'},{iso:undefined}),0]]){
     const app=makeApp({cam});
     await app.start();await app.frames(EINSCHWINGEN+40);
     app.trainingspunkt(100);
@@ -556,12 +643,11 @@ const A20S_VERDACHT=()=>({caps:{exposureMode:['continuous','manual'],exposureTim
     if(a.iso!==undefined) cam.settings.iso=a.iso;
     if(a.exposureMode==='continuous'){cam.settings.exposureMode='continuous';app.setFrame([146,146,146]);}
     if(a.exposureMode==='manual') cam.settings.exposureMode='manual';}}});
-const protokoll=app=>app.ev('diagLog');
 
 await t('Feldfall A20s nachgestellt: das Protokoll zeigt Rampe, Rueckfall und den Widerspruch "253 ms gemeldet, Bild hell"', async()=>{
   const app=makeApp({cam:A20S_VERDACHT()});app.setFrame([18,18,18]);
-  await app.start();await app.frames(EINSCHWINGEN+60);
-  const p=protokoll(app);
+  await app.start();await app.frames(50);                        // 1,7 s: noch vor dem ersten Neuversuch
+  const p=protokoll(app).slice();
   const anf=p.filter(e=>e.typ==='stellbefehl').flatMap(e=>(e.anforderung.advanced||[]).map(a=>a.exposureTime)).filter(v=>v!==undefined);
   assert.deepStrictEqual(anf.slice(0,4),[40,160,640,2533.57195],'Rampe nicht protokolliert: '+anf);
   assert.ok(p.some(e=>e.typ==='helligkeit'&&e.y<25),'Bildhelligkeit waehrend der Rampe fehlt');
@@ -572,8 +658,15 @@ await t('Feldfall A20s nachgestellt: das Protokoll zeigt Rampe, Rueckfall und de
   assert.strictEqual(z.gemeldet.exposureTime,2533.57195,'live gemeldete Belichtung fehlt');
   assert.strictEqual(z.gemeldet.exposureMode,'continuous');
   assert.ok(z.bild.yGamma>100,'Bildhelligkeit im Zustand fehlt oder falsch: '+z.bild.yGamma);
-  assert.ok(Math.abs(z.app.belichtung_s-0.253357195)<1e-9,'womit die App rechnet, fehlt');
+  assert.ok(Math.abs(z.app.belichtung_s-0.004)<1e-9,'womit die App rechnet, fehlt: '+z.app.belichtung_s);
+  assert.strictEqual(z.platzhalter,true);
   assert.strictEqual(z.anzeige,app.txt('ppfdVal'));
+  // v3.4.31: Danach stellt sich die Kamera im Hellen selbst neu ein - auch das steht im Protokoll.
+  await app.lauf(30);
+  const danach=protokoll(app).slice(p.length);
+  assert.deepStrictEqual(danach.filter(e=>e.typ==='neuversuch').map(e=>[e.versuch,e.von,e.vorher]),[[1,3,'exposure-out-of-range']]);
+  assert.deepStrictEqual(danach.filter(e=>e.typ==='ergebnis').map(e=>[e.versuch,e.modus]),[[1,'manuell']]);
+  assert.strictEqual(danach.filter(e=>e.typ==='zustand').pop().platzhalter,false);
 });
 
 await t('Protokoll aendert keinen Messwert (gleiche Anzeige wie ohne Huelle)', async()=>{
@@ -614,14 +707,14 @@ await t('Ohne requestVideoFrameCallback: vermerkt, kein Fehler', async()=>{
   assert.strictEqual(protokoll(app).filter(e=>e.typ==='zustand').pop().fpsKamera,null);
 });
 
-await t('Rueckfall, Clip-Stufe, Stopp und Meldungen landen im Protokoll', async()=>{
+await t('Clip-Stufe, Schwarzbild, Stopp und Meldungen landen im Protokoll', async()=>{
   const app=makeApp({cam:MANUELL()});await app.start();await app.frames(EINSCHWINGEN+20);
   app.setFrame([255,255,255]);await app.frames(100);await app.advance(1000);await app.frames(5);
-  await app.ev("revertToAutoExposure('test')");
+  app.setFrame([0,0,0]);await app.frames(100);
   app.ev('stopCamera()');
   const typen=new Set(protokoll(app).map(e=>e.typ));
   // 'meldung' fehlt hier bewusst: die Attrappe ersetzt showError (geprueft im Browserlauf).
-  for(const x of ['start','stellbefehl','gemeldet','ergebnis','zustand','clipStufe','rueckfall','stop']) assert.ok(typen.has(x),'fehlt: '+x+' (vorhanden: '+[...typen]+')');
+  for(const x of ['start','stellbefehl','gemeldet','ergebnis','zustand','clipStufe','schwarzbild','stop']) assert.ok(typen.has(x),'fehlt: '+x+' (vorhanden: '+[...typen]+')');
 });
 
 await t('Export: gueltiges JSON mit Version und allen Eintraegen; Ringpuffer begrenzt', async()=>{
@@ -721,8 +814,8 @@ function kameraBilder(app){
 await t('Rampe im Dunkeln: Kamera steht (0 neue Bilder) gegen Kamera liefert, ignoriert aber den Befehl (>0)', async()=>{
   for(const liefert of [false,true]){
     const cam=A20S_VERDACHT();const wirkung=cam.onApply;let bilder;
-    // Kommt nach jedem Befehl ein neues Kamerabild (weiter dunkel) oder keines?
-    cam.onApply=(c,k,app)=>{wirkung(c,k,app);if(liefert) Promise.resolve().then(()=>Promise.resolve()).then(()=>bilder(3,33));};
+    // Kommen nach jedem Befehl neue Kamerabilder (weiter dunkel) oder keine?
+    cam.onApply=(c,k,app)=>{wirkung(c,k,app);if(liefert) Promise.resolve().then(()=>Promise.resolve()).then(()=>bilder(10,33));};
     const app=makeApp({cam});app.setFrame([18,18,18]);bilder=kameraBilder(app);
     await app.start();
     const p=protokoll(app),ab=p.findIndex(e=>e.typ==='stellbefehl'&&(e.anforderung.advanced||[]).some(a=>a.exposureTime===160));
@@ -762,6 +855,243 @@ await t('Voller Puffer: Kamerastart, Rampe und Rec-Aufnahmen bleiben, Sekunden-E
   assert.strictEqual(protokoll(app).pop().i,app.ev('DIAG_MAX')*2-1,'neuester Eintrag fehlt');
   const zeiten=protokoll(app).map(e=>e.t);
   assert.ok(zeiten.every((x,i)=>i===0||x>=zeiten[i-1]),'Reihenfolge zerstoert');
+});
+
+console.log('== v3.4.31: Feste Belichtung - abgedeckte Linse, Neuversuch, traege Kamera ==');
+const neuversuche=app=>protokoll(app).filter(e=>e.typ==='neuversuch');
+const stimmt=(app,p,msg)=>{
+  assert.strictEqual(app.txt('hardwareVal'),'Manuell',msg);
+  nahe(zahl(app.txt('ppfdVal')),p,0.03,msg);
+  assert.notStrictEqual(app.el('ppfdVal').style.opacity,'0.4',msg+' abgedunkelt');
+  assert.ok(Math.abs(app.ev('hardwareSettings.exposureTime')-app.belichtung())<1e-9,msg+' App rechnet nicht mit der echten Belichtung');
+};
+
+await t('Testkamera: im Licht gestartet misst die App bei jedem Licht richtig (auch nach Clip-Stufen)', async()=>{
+  const app=androidKamera();app.licht(73);await app.start();
+  for(const p of [73,20,300,1200]){app.licht(p);await app.lauf(13);stimmt(app,p,'Licht '+p+':');}
+});
+
+await t('REGRESSION: Linse 10 s abgedeckt - bleibt Manuell, zeigt 0, misst danach richtig weiter', async()=>{
+  const app=androidKamera();app.licht(73);await app.start();await app.lauf(13);
+  app.licht(0);await app.lauf(10);
+  assert.strictEqual(app.txt('hardwareVal'),'Manuell');
+  assert.strictEqual(app.txt('ppfdVal'),'0.0');
+  assert.ok(!app.cam.applied.some(c=>(c.advanced||[]).some(a=>a.exposureMode==='continuous')),'Kamera auf Automatik gestellt');
+  for(const p of [20,300]){app.licht(p);await app.lauf(13);stimmt(app,p,'danach, Licht '+p+':');}
+});
+
+await t('Schwarzes Bild: genau ein Hinweis je Dunkelphase, kein Neustart-Rat wegen "schwachem Signal"', async()=>{
+  const app=androidKamera();app.licht(73);await app.start();app.licht(300);await app.lauf(13);
+  assert.ok(app.toasts.some(x=>/eine Stufe kürzer/.test(x)),'Testaufbau: keine Clip-Stufe');
+  const hinweise=()=>app.toasts.filter(x=>/ganz schwarz/.test(x)).length;
+  app.licht(0);await app.frames(89);assert.strictEqual(hinweise(),0,'zu frueh');
+  await app.lauf(20);assert.strictEqual(hinweise(),1);
+  assert.ok(!app.toasts.some(x=>/Signal schwach/.test(x)),'raet zum Neustart, obwohl die Linse abgedeckt ist');
+  app.licht(300);await app.lauf(3);app.licht(0);await app.lauf(5);
+  assert.strictEqual(hinweise(),2,'zweite Dunkelphase');
+});
+
+await t('REGRESSION: Schwarzwert gemessen, Linse erst 5 s nach dem Ton freigegeben - bleibt Manuell und richtig', async()=>{
+  const app=androidKamera();app.licht(73);await app.start();await app.lauf(13);
+  let fertig=false;app.ev('measureBlackLevel()').then(()=>{fertig=true;});app.licht(0);
+  for(let i=0;i<60&&!fertig;i++) await app.lauf(1);
+  assert.ok(fertig&&app.store['ppfd_blackLevelRGB_v1_user'],'Testaufbau: nichts gespeichert');
+  await app.lauf(5);app.licht(73);await app.lauf(5);
+  stimmt(app,73,'nach dem Schwarzwert:');
+});
+
+await t('REGRESSION: Schwarzwert im Auto-Modus gesperrt - die Automatik verstaerkt das Rauschen, der Wert bliebe gespeichert', async()=>{
+  const app=androidKamera();app.licht(0);await app.start();await app.lauf(12);
+  app.setFrame([14,14,14]);                                      // Rauschen bei voller Verstaerkung
+  let fertig=false;app.ev('measureBlackLevel()').then(()=>{fertig=true;});
+  for(let i=0;i<5&&!fertig;i++) await app.lauf(1);
+  assert.ok(fertig);
+  assert.deepStrictEqual(Object.keys(app.store).filter(k=>/blackLevel/.test(k)),[],'Schwarzwert aus dem Auto-Modus gespeichert');
+  assert.ok(app.toasts.some(x=>/nur mit fester Belichtung/.test(x)),'keine Erklaerung: '+app.toasts);
+});
+
+await t('REGRESSION: Start mit abgedeckter Linse, dann Licht - stellt sich selbst neu ein und misst richtig', async()=>{
+  const app=androidKamera();app.licht(0);
+  const hs=await app.start();
+  assert.strictEqual(hs.fallbackMode,'exposure-out-of-range');
+  await app.lauf(20);
+  assert.strictEqual(neuversuche(app).length,0,'Neuversuch im Dunkeln');
+  assert.ok(/zu dunkel.*neuer Versuch/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
+  assert.ok(/Platzhalter/.test(app.txt('zoneBadge')),app.txt('zoneBadge'));
+  const sitzung=app.ev('currentSessionId');
+  app.licht(73);await app.lauf(20);
+  assert.strictEqual(neuversuche(app).length,1);
+  stimmt(app,73,'nach dem Neuversuch:');
+  assert.ok(app.toasts.some(x=>/misst jetzt im Manuell-Modus/.test(x)));
+  assert.ok(/· Neuversuch 1$/.test(app.txt('debugExpVal')),app.txt('debugExpVal'));
+  assert.ok(!app.el('gainControl').classList.contains('visible'),'Gain-Regler des Auto-Modus bleibt stehen');
+  assert.ok(!app.el('warmupOverlay').classList.contains('active'),'Einblendung bleibt stehen');
+  assert.strictEqual(app.ev('currentSessionId'),sitzung,'gleicher Aufbau, aber neue Sitzungs-Kennung');
+  for(const p of [20,300,1200]){app.licht(p);await app.lauf(13);stimmt(app,p,'danach, Licht '+p+':');}
+  app.trainingspunkt(1200);
+  assert.strictEqual(app.punkte()[0].hardwareMode,'manuell');
+});
+
+await t('Waehrend des Neuversuchs: Einblendung nennt den Versuch, keine Zahl aus unpassender Belichtung, nichts speicherbar', async()=>{
+  const app=androidKamera();app.licht(0);await app.start();await app.lauf(12);
+  app.licht(73);
+  for(let i=0;i<200&&!app.ev('exposureRetry.running');i++) await app.frames(1);
+  assert.strictEqual(app.ev('exposureRetry.running'),true,'Testaufbau: kein Neuversuch');
+  const vorher=app.txt('ppfdVal');
+  await app.frames(10);
+  assert.ok(app.el('warmupOverlay').classList.contains('active'));
+  assert.strictEqual(app.txt('warmupTitle'),'BELICHTUNG WIRD NEU EINGESTELLT...');
+  assert.strictEqual(app.txt('warmupText'),'Versuch 1 von 3');
+  assert.strictEqual(app.txt('ppfdVal'),vorher,'Bilder waehrend der Umstellung ausgewertet');
+  app.kalibrieren(100);app.trainingspunkt(100);
+  assert.deepStrictEqual(app.kalibKeys(),[]);assert.strictEqual(app.punkte().length,0);
+  await app.lauf(5);
+  assert.strictEqual(app.txt('warmupTitle'),'KAMERA STELLT SICH EIN...');
+});
+
+// Belichtung laesst sich nie einstellen: manuell bleibt das Bild dunkel, die
+// Automatik macht es hell.
+const NIE_EINSTELLBAR=()=>{const cam=A20S_VERDACHT(),wirkung=cam.onApply;
+  cam.onApply=(c,k,app)=>{wirkung(c,k,app);if((c.advanced||[]).some(a=>a.exposureMode==='manual')) app.setFrame([18,18,18]);};return cam;};
+
+await t('Gelingt es nie: hoechstens 3 Neuversuche mit wachsender Pause, danach Ruhe und ein klarer Hinweis', async()=>{
+  const app=makeApp({cam:NIE_EINSTELLBAR()});app.setFrame([18,18,18]);
+  await app.start();await app.lauf(200);
+  const n=neuversuche(app),erg=protokoll(app).filter(e=>e.typ==='ergebnis');
+  assert.deepStrictEqual(n.map(e=>e.versuch),[1,2,3]);
+  assert.deepStrictEqual(erg.map(e=>e.versuch),[0,1,2,3]);
+  const pausen=n.map((e,i)=>e.t-erg[i].t),soll=app.ev('EXPOSURE_RETRY_WAIT_MS');
+  pausen.forEach((x,i)=>assert.ok(x>=soll[i]&&x<soll[i]+1500,'Pause vor Versuch '+(i+1)+': '+x+' ms, Soll '+soll[i]));
+  assert.ok(/zu dunkel.*im Licht neu starten/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
+  assert.ok(!/neuer Versuch/.test(app.txt('uncertaintyVal')),'verspricht einen Versuch, der nicht mehr kommt');
+  assert.strictEqual(app.toasts.filter(x=>/nach 3 Neuversuchen/.test(x)).length,1);
+  // Ein neuer Kamerastart faengt von vorn an.
+  app.ev('stopCamera()');await app.start();
+  assert.strictEqual(app.ev('exposureRetry.n'),0);
+  assert.ok(!/Neuversuch/.test(app.txt('debugExpVal')),app.txt('debugExpVal'));
+});
+
+await t('Stopp bzw. Neustart mitten im Neuversuch: der alte Versuch fasst nichts mehr an', async()=>{
+  for(const neustart of [false,true]){
+    const app=androidKamera();app.licht(0);await app.start();await app.lauf(12);
+    app.licht(73);
+    for(let i=0;i<200&&!app.ev('exposureRetry.running');i++) await app.frames(1);
+    assert.strictEqual(app.ev('exposureRetry.running'),true,'Testaufbau: kein Neuversuch');
+    await app.advance(600);                                      // mitten in der Rampe
+    app.ev('stopCamera()');
+    const n=app.toasts.length,befehle=app.cam.applied.length;
+    if(neustart){
+      await app.start();await app.lauf(20);
+      stimmt(app,73,'nach dem Neustart:');
+      assert.ok(!/Neuversuch/.test(app.txt('debugExpVal')));
+    }else{
+      await app.lauf(20);
+      assert.strictEqual(app.ev('hardwareSettings'),null);
+      assert.strictEqual(app.txt('ppfdVal'),'–––');
+      assert.strictEqual(app.el('debugExpRow').style.display,'none','Debug-Zeile wieder eingeblendet');
+      assert.strictEqual(app.cam.applied.length,befehle,'gestoppte Kamera weiter verstellt');
+      assert.ok(!app.el('warmupOverlay').classList.contains('active'));
+    }
+    assert.strictEqual(app.ev('exposureRetry.running'),false);
+    assert.ok(!app.toasts.slice(n).some(x=>/Manuell-Modus|Neuversuch/.test(x)),'Meldung des alten Versuchs: '+app.toasts.slice(n));
+  }
+});
+
+await t('Kamera antwortet nie auf den Neuversuch: nach 15 s Stopp mit Meldung statt Haenger', async()=>{
+  const app=androidKamera();app.licht(0);await app.start();await app.lauf(12);
+  app.cam.onApply=()=>new Promise(()=>{});
+  app.licht(73);app.setFrame([146,146,146]);
+  await app.lauf(25);
+  assert.strictEqual(neuversuche(app).length,1,'Testaufbau: kein Neuversuch');
+  assert.strictEqual(app.ev('isMeasuring'),false,'App haengt im Neuversuch');
+  assert.ok(app.toasts.some(x=>/reagiert nicht/.test(x)),''+app.toasts);
+});
+
+await t('Solange ein Neuversuch aussteht, stellt die App im Auto-Modus nicht an der Belichtungskorrektur (EV)', async()=>{
+  const ev=app=>app.cam.applied.filter(c=>(c.advanced||[]).some(a=>a.exposureCompensation!==undefined)).length;
+  const app=androidKamera();app.cam.caps.exposureCompensation={min:-4,max:4};
+  app.licht(0);await app.start();app.setFrame([255,255,255]);await app.lauf(10);
+  assert.strictEqual(ev(app),0,'EV-Befehl trotz ausstehendem Neuversuch');
+  const ohne=androidKamera({manuell:false});ohne.cam.caps.exposureCompensation={min:-4,max:4};
+  await ohne.start();ohne.setFrame([255,255,255]);await ohne.lauf(10);
+  assert.strictEqual(ev(ohne),1,'Geraet ohne feste Belichtung: EV-Befehl fehlt');
+});
+
+await t('REGRESSION: traege Kamera (8 Bilder Verzug) - die Rampe wertet keine alten Bilder aus', async()=>{
+  // Schwaches Licht, das die laengste Belichtung (253 ms) braucht: Bis ein Befehl
+  // im Bild ankommt, vergehen dort rund 2 s. Mit festen Wartezeiten bewertete die
+  // Rampe alte, dunkle Bilder und gab auf.
+  const app=androidKamera({verzug:8});app.licht(0.13);
+  const hs=await app.start();
+  assert.strictEqual(hs.constraintsApplied,true,'aufgegeben: '+app.txt('debugExpVal'));
+  await app.lauf(60);
+  nahe(zahl(app.txt('ppfdVal')),0.13,0.25,'Anzeige:');             // eine Nachkommastelle
+  nahe(app.raw(),0.13,0.05,'Rohwert:');
+});
+
+await t('Browser zaehlt nur selten neue Bilder (1 je Sekunde): das Warten darauf verbraucht nicht das ganze Zeitbudget', async()=>{
+  // Das Bild selbst ist hier sofort aktuell, nur der Zaehler hinkt. Bei 0,2 umol
+  // braucht die Rampe zwei Schritte (4 -> 16 -> 64 ms).
+  const app=androidKamera(),spaeter=app.ev('setTimeout');let rufe=[],nr=0;
+  app.el('videoFeed').requestVideoFrameCallback=cb=>{rufe.push(cb);return rufe.length;};
+  const takt=()=>{nr++;const r=rufe;rufe=[];r.forEach(f=>f(app.ev('performance.now()'),{presentedFrames:nr,mediaTime:nr}));spaeter(takt,1000);};
+  spaeter(takt,10);
+  app.licht(0.2);const von=app.ev('performance.now()');
+  const hs=await app.start();
+  assert.strictEqual(hs.constraintsApplied,true,'aufgegeben: '+app.txt('debugExpVal'));
+  assert.strictEqual(hs.exposureTuneTrail,'40→160→640');
+  assert.ok(app.ev('performance.now()')-von<10000,'Start dauerte '+(app.ev('performance.now()')-von)+' ms');
+});
+
+await t('Traege Kamera im Hellen: Start und Clip-Stufe ohne falsche Zwischenwerte', async()=>{
+  const app=androidKamera({verzug:8,fps:12});app.licht(73);await app.start();await app.lauf(30);
+  stimmt(app,73,'vorher:');
+  app.licht(250);                                                // knapp uebersteuert: ein Wert ueber 250 waere ein Ueberschwinger
+  let hoch=0;
+  for(let i=0;i<300;i++){await app.frames(2);await app.advance(0);const z=zahl(app.txt('ppfdVal'));if(Number.isFinite(z)) hoch=Math.max(hoch,z);}
+  assert.ok(app.toasts.some(x=>/eine Stufe kürzer/.test(x)),'Testaufbau: keine Clip-Stufe');
+  stimmt(app,250,'nachher:');
+  assert.ok(hoch<=250*1.05,'altes Bild durch neue Belichtung geteilt: zwischendurch '+hoch);
+});
+
+await t('REGRESSION: App geht waehrend des Starts in den Hintergrund - Start bricht ab, Kamera aus, danach normal startbar', async()=>{
+  const app=androidKamera();app.licht(73);
+  let fertig=false;app.ev('startCamera()').then(()=>{fertig=true;});
+  await app.advance(700);
+  assert.strictEqual(fertig,false,'Testaufbau: Start schon fertig');
+  app.sichtbar(false);await app.advance(50);
+  assert.strictEqual(fertig,true,'Start laeuft im Hintergrund weiter');
+  assert.strictEqual(app.tracks[0].readyState,'ended','Kamera bleibt an');
+  assert.strictEqual(app.ev('isMeasuring'),false);
+  assert.ok(app.toasts.some(x=>/Tab im Hintergrund/.test(x)),''+app.toasts);
+  app.sichtbar(true);await app.advance(20000);
+  assert.strictEqual(app.ev('isMeasuring'),false,'abgebrochener Start lebt wieder auf');
+  await app.start();await app.lauf(13);
+  stimmt(app,73,'nach erneutem Start:');
+});
+
+await t('Abgebrochener Start kommt spaet zurueck - die Einstellungen des naechsten Starts bleiben', async()=>{
+  const app=androidKamera();app.licht(73);
+  const normal=app.cam.onApply;let loslassen=null;
+  app.cam.onApply=(c,k)=>new Promise(r=>{loslassen=r;});          // erster Stellbefehl haengt
+  app.ev('startCamera()');await app.advance(16000);                // Watchdog bricht nach 15 s ab
+  assert.ok(app.toasts.some(x=>/>15s/.test(x)),'Testaufbau: Watchdog nicht ausgeloest');
+  app.cam.onApply=normal;
+  await app.start();await app.lauf(13);
+  stimmt(app,73,'zweiter Start:');
+  const hs=app.ev('hardwareSettings');
+  loslassen();await app.lauf(15);
+  assert.strictEqual(app.ev('hardwareSettings'),hs,'Einstellungen des laufenden Starts ueberschrieben');
+  assert.strictEqual(neuversuche(app).length,0);
+  stimmt(app,73,'nachdem der erste zurueckkam:');
+});
+
+await t('Nach dem Stopp ist "–––" nicht mehr abgedunkelt', async()=>{
+  const app=makeApp({cam:SW_OHNE_MELDUNG()});await app.start();await app.frames(EINSCHWINGEN+20);
+  assert.strictEqual(app.el('ppfdVal').style.opacity,'0.4','Testaufbau');
+  app.ev('stopCamera()');
+  assert.strictEqual(app.txt('ppfdVal'),'–––');
+  assert.strictEqual(app.el('ppfdVal').style.opacity,'');
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');

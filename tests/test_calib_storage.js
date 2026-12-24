@@ -215,8 +215,8 @@ t('Frisch-Signal wird gesetzt und direkt danach verbraucht', ()=>{
 
 console.log('== Zustands-Reset & Schleifen-Robustheit (v3.4.6) ==');
 
-// Beide Befunde liegen ausserhalb des PURE-PIPELINE-Blocks (revertToAutoExposure
-// und processLoop haengen an DOM und Modul-State). test_pipeline.js prueft, DASS
+// Beide Befunde liegen ausserhalb des PURE-PIPELINE-Blocks (beginMeasurementChain,
+// bis v3.4.30 revertToAutoExposure, und processLoop haengen an DOM und Modul-State). test_pipeline.js prueft, DASS
 // kalman.reset()/temporalStats.reset() das Richtige tun - hier wird geprueft,
 // dass die Aufrufer sie auch benutzen.
 const skript=html.match(/<script>([\s\S]*)<\/script>/)[1];
@@ -231,8 +231,8 @@ const koerper=(name)=>{
   throw new Error(name+'(): Funktionsende nicht gefunden');
 };
 
-t('revertToAutoExposure() setzt den kompletten Schaetzzustand zurueck', ()=>{
-  const b=koerper('revertToAutoExposure');
+t('beginMeasurementChain() setzt den kompletten Schaetzzustand zurueck', ()=>{
+  const b=koerper('beginMeasurementChain');
   for(const [was,muster] of [
     ['Kalman',        /kalman\.reset\(\)/],
     ['temporalStats', /temporalStats\.reset\(\)/],
@@ -241,21 +241,21 @@ t('revertToAutoExposure() setzt den kompletten Schaetzzustand zurueck', ()=>{
   ]) assert.ok(muster.test(b), was+'-Reset fehlt - Anzeige driftet mit altem Zustand nach');
 });
 
-t('Software-Gain-Tuning r=8.0 bleibt gesetzt, reset() fasst es nicht an', ()=>{
-  const b=koerper('revertToAutoExposure');
-  assert.ok(/kalman\.r\s*=\s*8\.0/.test(b),'Software-Gain-Tuning r=8.0 fehlt');
+t('Kalman-Rauschen je Modus wird gesetzt (Manuell 2.5, Auto 8.0), reset() fasst es nicht an', ()=>{
+  const b=koerper('beginMeasurementChain');
+  assert.ok(/kalman\.r=hs\.constraintsApplied\?2\.5:8\.0;/.test(b),'Kalman-Rauschen haengt nicht am Modus');
   // reset() fasst q/r nicht an, die Reihenfolge ist damit unkritisch -
   // dieser Test haelt fest, dass die Annahme weiter gilt.
   assert.ok(!/reset\([^)]*r/.test(b),'reset() bekommt Rauschparameter uebergeben?');
 });
 
-t('Startpfad und Revert-Pfad benutzen dieselbe Reset-Methode', ()=>{
+t('Kamerastart und Neuversuch benutzen dieselbe Nachbereitung', ()=>{
   // Frueher stand im Startpfad eine handgeschriebene Feldliste
   // (kalman.x=0.0;kalman.p=1.0;...). Zwei Kopien derselben Logik driften.
   assert.ok(!/kalman\.x\s*=\s*0\.0\s*;\s*kalman\.p\s*=/.test(skript),
     'handgeschriebener Kalman-Reset wieder da - bitte kalman.reset() benutzen');
-  const treffer=skript.match(/kalman\.reset\(\)/g)||[];
-  assert.ok(treffer.length>=2,'kalman.reset() nur '+treffer.length+'x - ein Pfad fehlt');
+  for(const pfad of ['startCamera','retryManualExposure'])
+    assert.ok(/beginMeasurementChain\(\);/.test(koerper(pfad)),pfad+'() beginnt keine neue Messkette');
 });
 
 t('processLoop() faengt Fehler der Frame-Beschaffung ab', ()=>{

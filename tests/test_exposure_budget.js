@@ -45,12 +45,10 @@ function makeApp(){
       get clipSteppedDown(){return clipSteppedDown;},set clipSteppedDown(v){clipSteppedDown=v;},
       get lowAfterStepHintShown(){return lowAfterStepHintShown;},
       set lowAfterStepFrames(v){lowAfterStepFrames=v;},
-      EXP_UNIT,EXPOSURE_DRIFT_THRESHOLD,temporalStats,ppfdMedian,
+      EXP_UNIT,temporalStats,ppfdMedian,
       set activeStream(v){activeStream=v;},
       get isMeasuring(){return isMeasuring;},set isMeasuring(v){isMeasuring=v;},
-      get hardwareSettings(){return hardwareSettings;},set hardwareSettings(v){hardwareSettings=v;},
-      get exposureLockBaseline(){return exposureLockBaseline;},set exposureLockBaseline(v){exposureLockBaseline=v;},
-      get exposureDriftStrikes(){return exposureDriftStrikes;},set exposureDriftStrikes(v){exposureDriftStrikes=v;}};`)
+      get hardwareSettings(){return hardwareSettings;},set hardwareSettings(v){hardwareSettings=v;}};`)
     (localStorage,document,{AudioContext:function(){},addEventListener(){}},
      {userAgent:'Node-Test',mediaDevices:{}},console,()=>0,{now:()=>clock.now},setTimeoutStub,()=>{},()=>true);
   return {api,clock,frame};
@@ -153,9 +151,7 @@ await t('Quantisierender Treiber liefert KEINEN Beleg (konservativ, A17-Fall)', 
 console.log('== Clipping im Manuell-Modus: eine Stufe kuerzer (v3.4.14) ==');
 
 // Ausgangslage = Lauf B aus dem Feld (README, "Bekannte Grenzen" Punkt 4):
-// Manuell-Modus, gelandet bei 160 (0,016 s), Sensor uebersteuert. Zwei
-// Drift-Strikes stehen schon auf dem Zaehler - so knapp, dass ein einziger
-// weiterer Strike den Rueckfall auf Auto ausloesen wuerde.
+// Manuell-Modus, gelandet bei 160 (0,016 s), Sensor uebersteuert.
 function manualSession(opts={}){
   const app=makeApp();
   const {api,frame}=app;
@@ -165,8 +161,6 @@ function manualSession(opts={}){
   api.activeStream={getVideoTracks:()=>[track]};
   api.isMeasuring=true;
   api.hardwareSettings={constraintsApplied:true,exposureTime:start*api.EXP_UNIT};
-  api.exposureLockBaseline=api.hardwareSettings.exposureTime;
-  api.exposureDriftStrikes=2;
   for(const v of [0.60,0.61,0.62]) api.temporalStats.push(v);
   for(const v of [45,44,46]) api.ppfdMedian.push(v);
   return {...app,track};
@@ -183,18 +177,6 @@ await t('Feldfall Lauf B: 160 -> 40, die Formel-Belichtung zieht mit', async()=>
     'Formel-Belichtung: '+api.hardwareSettings.exposureTime);
   assert.strictEqual(api.hardwareSettings.constraintsApplied,true,'Manuell-Modus muss bleiben');
   assert.ok(clock.now>=api.VERIFY_SETTLE_MS,'Settle-Zeit nicht abgewartet: '+clock.now+'ms');
-});
-
-await t('REGRESSION: Drift-Baseline zieht mit - sonst schaltete der Check auf Auto zurueck', async()=>{
-  const {api}=manualSession();
-  const alteBaseline=api.exposureLockBaseline;
-  assert.ok((await api.stepDownExposureManual()).ok);
-  // Was der Drift-Check gegen die ALTE Baseline gesehen haette:
-  const driftAlt=Math.abs(api.hardwareSettings.exposureTime-alteBaseline)/alteBaseline;
-  assert.ok(driftAlt>api.EXPOSURE_DRIFT_THRESHOLD,
-    'Testaufbau: die Stufe muss als Drift erscheinen, drift='+driftAlt.toFixed(2));
-  assert.strictEqual(api.exposureLockBaseline,api.hardwareSettings.exposureTime,'Baseline nicht umgesetzt');
-  assert.strictEqual(api.exposureDriftStrikes,0,'alte Strikes stehen noch - einer mehr haette auf Auto geschaltet');
 });
 
 await t('Puffer aus der uebersteuerten Phase werden geleert', async()=>{
@@ -214,16 +196,14 @@ await t('Quantisierender Treiber: der GEMELDETE Wert gilt, nicht der angefordert
   assert.ok(r.ok,r.reason);
   assert.strictEqual(r.to,50);
   assert.ok(Math.abs(api.hardwareSettings.exposureTime-0.005)<1e-12,'uebernommen: '+api.hardwareSettings.exposureTime);
-  assert.strictEqual(api.exposureLockBaseline,api.hardwareSettings.exposureTime);
 });
 
 await t('Treiber ignoriert die Anforderung: Zustand bleibt unberuehrt', async()=>{
   const {api}=manualSession({trackOpts:{quantize:true}});
-  const vorher={exp:api.hardwareSettings.exposureTime,base:api.exposureLockBaseline};
+  const vorher=api.hardwareSettings.exposureTime;
   const r=await api.stepDownExposureManual();
   assert.strictEqual(r.reason,'no-effect');
-  assert.strictEqual(api.hardwareSettings.exposureTime,vorher.exp,'Formel-Belichtung geaendert, obwohl der Sensor nicht mitging');
-  assert.strictEqual(api.exposureLockBaseline,vorher.base);
+  assert.strictEqual(api.hardwareSettings.exposureTime,vorher,'Formel-Belichtung geaendert, obwohl der Sensor nicht mitging');
 });
 
 await t('Am Treiber-Minimum: keine Anforderung, Grund at-min', async()=>{
@@ -257,15 +237,15 @@ await t('Gestoppt waehrend der Umstellung: nichts wird angefasst', async()=>{
   assert.strictEqual(api.hardwareSettings.exposureTime,vorher);
 });
 
-await t('Waehrenddessen auf Auto gefallen: Baseline der fremden Kette bleibt', async()=>{
+await t('Waehrenddessen nicht mehr im Manuell-Modus: Belichtung der fremden Kette bleibt', async()=>{
   const {api}=manualSession({makeTrack:(api,frame)=>{
     const tr=makeTrack(frame),orig=tr.applyConstraints;
     tr.applyConstraints=async(c)=>{await orig(c);api.hardwareSettings.constraintsApplied=false;return true;};
     return tr;}});
-  const base=api.exposureLockBaseline;
+  const vorher=api.hardwareSettings.exposureTime;
   const r=await api.stepDownExposureManual();
   assert.strictEqual(r.reason,'aborted');
-  assert.strictEqual(api.exposureLockBaseline,base,'Baseline einer fremden Messkette ueberschrieben');
+  assert.strictEqual(api.hardwareSettings.exposureTime,vorher,'Belichtung einer fremden Messkette ueberschrieben');
 });
 
 // Verdrahtung: processLoop laesst sich hier nicht fahren, die drei Stellen,
@@ -274,11 +254,6 @@ await t('Waehrenddessen auf Auto gefallen: Baseline der fremden Kette bleibt', a
 await t('Verdrahtung: Kalman haelt waehrend der Umstellung', ()=>{
   assert.ok(/const holdKalman=[^;]*clipStepInProgress/.test(src),
     'holdKalman ohne clipStepInProgress - Frames mit falscher Belichtung liefen in den Kalman');
-});
-
-await t('Verdrahtung: Drift-Check pausiert waehrend der Umstellung', ()=>{
-  assert.ok(src.includes('activeStream && !clipStepInProgress && (frameCount-lastExposureCheckFrame)'),
-    'Drift-Check laeuft waehrend der Umstellung - zaehlt die eigene Stufe als Drift');
 });
 
 await t('Verdrahtung: Manuell-Zweig regelt herunter, catch steht VOR then', ()=>{
@@ -345,11 +320,11 @@ await t('Nur einmal pro Stufe - eine neue Stufe schaltet wieder scharf', async()
   assert.strictEqual(frames(api,'low',N),1,'neue Stufe hat nicht neu scharf geschaltet');
 });
 
-await t('Verdrahtung: processLoop ruft den Check, alle drei Resets raeumen den Zustand', ()=>{
-  assert.ok(src.includes('if(lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);'),
-    'processLoop ruft lowSignalAfterStep nicht auf');
+await t('Verdrahtung: processLoop ruft den Check, beide Resets raeumen den Zustand', ()=>{
+  assert.ok(src.includes('if(yMean_gamma>0&&lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);'),
+    'processLoop ruft lowSignalAfterStep nicht auf (oder auch bei abgedeckter Linse)');
   const resets=src.split('clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;').length-1;
-  assert.strictEqual(resets,3,'Kamerastart, Stopp und Auto-Rueckfall muessen den Zustand raeumen, gefunden: '+resets);
+  assert.strictEqual(resets,2,'neue Messkette (Start, Neuversuch) und Stopp muessen den Zustand raeumen, gefunden: '+resets);
 });
 
 await t('Verdrahtung: kein automatisches Hochregeln', ()=>{

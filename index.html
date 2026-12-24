@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.4.30</title>
+<title>PPFD Meter Pro v3.4.31</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,13 +96,13 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.4.30</span>
+  <span class="app-title">PPFD Meter Pro v3.4.31</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
   <div class="ppfd-card" id="ppfdCard">
     <div class="warmup-overlay" id="warmupOverlay">
-      <span style="font-family:var(--mono);font-size:12px;color:var(--purple)">KAMERA STELLT SICH EIN...</span>
+      <span id="warmupTitle" style="font-family:var(--mono);font-size:12px;color:var(--purple)">KAMERA STELLT SICH EIN...</span>
       <div class="warmup-bar"><div class="warmup-fill" id="warmupFill"></div></div>
       <span style="font-size:10px;color:var(--muted);margin-top:8px" id="warmupText">0%</span>
     </div>
@@ -202,10 +202,10 @@
   </div>
 
   <div class="calib-note">
-    v3.4.30 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.4.31 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
-    Live-Exposure (SW-Modus) · Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
-    Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab Live-Wert (Quantisierungs-Fix) · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
+    Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
+    Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab gemeldetem Wert · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
     2-Punkt-Kalibrierung (Steigung+Offset) · PWA (installierbar, offline)<br>
     Median-Vorfilter (N=5) · Q-Gate · Erweiterte Unsicherheit k=2 · Kalibrierung je Lichtprofil<br>
     Verify-Zeitbudget mit Kostenmodell · SW-Fallback nur für Navigationen · Canvas-Puffer aus PROC_W/PROC_H<br>
@@ -228,10 +228,11 @@
     Manuell-Nachweis nur über gemeldete Belichtungszeit · Unsicherheit nahe Kalibrier-Nullpunkt „nicht quantifizierbar“ · Altkalibrierung (altes ISO-Modell) gekennzeichnet<br>
     Verify-Nachweis nur über gemeldete Belichtungszeit · Null-Zone auch bei Rohwert 0 erkannt<br>
     „Belichtung/ISO nicht gemeldet“ auch im Manuell-Modus · Manuell nur mit Beleg (kein stiller Durchlass ohne Modus-Meldung)<br>
-    Anzeige startet beim Messwert statt bei 0 · Platzhalter-Wert (Auto-Belichtung ohne Meldung) abgedunkelt, nicht kalibrierbar · Kalibrierung auf den Median der letzten Sekunde, nur bei neutralem Software-Gain<br>
+    Anzeige startet beim Messwert statt bei 0 · Platzhalter-Wert abgedunkelt, nicht kalibrierbar · Kalibrierung auf den Median der letzten Sekunde, nur bei neutralem Software-Gain<br>
     Altkalibrierung nur noch bei betroffener ISO gemeldet · Null-Zone auch bei schwarzem Frame · Export nennt Rohwert-Basis und ob Belichtung/ISO gemeldet waren<br>
     Kalibrierpunkte einzeln löschbar · Schwarzwert gehört zur Kalibrierung (Hinweis bei Änderung) · Trainingspunkte als Median · Export: ISO gesteuert · Einheit „µmol“ nicht mehr als „ΜMOL“<br>
     Diagnose-Protokoll: Kamera-Befehle, gemeldete Einstellungen, Bildhelligkeit und echte Kamera-Bildrate zum Exportieren · Rec: 3 Momentaufnahmen mit Kamerabild (nach 30, 60 und 90 s)<br>
+    Auto-Belichtung ist nie eine Messung (immer Platzhalter) · Abgedeckte Linse: Manuell-Modus bleibt, Anzeige 0 · Belichtung stellt sich bis zu 3× selbst neu ein, sobald Licht da ist · Auswertung ohne Auto-Punkte<br>
     <span id="deviceInfo">Gerät: wird erkannt...</span>
   </div>
 </main>
@@ -930,15 +931,21 @@ function calibRangeStatus(raw,p1,p2,calib){
   if(raw>hi*CALIB_RANGE_HI) return{state:'above',lo:lo,hi:hi,zeroAt:zeroAt};
   return{state:'ok',lo:lo,hi:hi,zeroAt:zeroAt};
 }
-// v3.4.21: Live-Belichtung/ISO aus den Kameraeinstellungen lesen - und
-// festhalten, OB das Geraet sie ueberhaupt gemeldet hat. Im Software-Fallback
-// hing die Formel bisher still an den Startwerten (1/250 s, ISO 100), wenn ein
-// Geraet nichts meldet: Die Auto-Belichtung normalisiert die Bildhelligkeit,
-// mit einer geratenen Belichtungszeit wird der Wert dann weitgehend
-// lichtunabhaengig (vgl. v3.3.13) - und nichts in der Anzeige verriet es.
+// v3.4.21: Belichtung/ISO aus den Kameraeinstellungen lesen - und festhalten, OB
+// das Geraet sie ueberhaupt gemeldet hat. Ohne Meldung bleibt der bisherige Wert.
+// v3.4.31 BERICHTIGT: getSettings() liefert KEINE Live-Werte. Bis v3.4.30 hiess
+// diese Funktion readLiveExposure, und der Auto-Modus rechnete laufend damit. In
+// Chrome ist getSettings() ein Zwischenspeicher, der nur nach EIGENEN
+// Stellbefehlen aufgefrischt wird - auf Android mit dem zuletzt ANGEFORDERTEN
+// Wert, nicht mit dem echten (nachgelesen in image_capture.cc und
+// VideoCaptureCamera2.java, Versionen zwischen 100 und 162). Im Feldfall A20s
+// standen dort noch 253 ms aus dem gescheiterten Start, waehrend die Automatik
+// laengst kurz belichtete: ~1 statt ~70 umol. Brauchbar ist der Wert deshalb nur
+// im Manuell-Modus, wo die App die Belichtung selbst gesetzt hat
+// (s. exposureStatus).
 // unit = Sekunden je Einheit der gemeldeten exposureTime (EXP_UNIT).
 // Unplausible Werte (<=1 us, >=2 s) zaehlen als nicht gemeldet.
-function readLiveExposure(set,prev,unit){
+function readReportedExposure(set,prev,unit){
   const s=set||{};
   const sec=(Number.isFinite(s.exposureTime)&&s.exposureTime>0)?s.exposureTime*unit:null;
   const expOk=sec!==null&&sec>1e-6&&sec<2;
@@ -950,7 +957,7 @@ function readLiveExposure(set,prev,unit){
     isoReported:isoOk
   };
 }
-// v3.4.27: Was meldet die Kamera NICHT - und ist der Wert damit noch eine
+// v3.4.27/31: Was meldet die Kamera NICHT - und ist der Wert ueberhaupt eine
 // Messung? Die Formel teilt durch ISO x Belichtungszeit.
 //   - Manuell-Modus (constraintsApplied): Die Belichtungszeit steht fest. Fehlt
 //     ihre Meldung, rechnet die Formel mit dem angeforderten Wert; ein Fehler
@@ -961,20 +968,30 @@ function readLiveExposure(set,prev,unit){
 //     selbst nach, ist das NICHT konstant. Ob Kameras das im Manuell-Modus tun,
 //     ist ungeprueft (HANDOFF.md). Behandelt wird es hier als Hinweis, nicht als
 //     Platzhalter.
-//   - Auto-Belichtung (Software-Fallback): Die Kamera haelt die Bildhelligkeit
-//     selbst konstant. Fehlt die Meldung, kann die Formel das nicht
-//     herausrechnen - der Wert haengt dann kaum noch vom Licht ab. Das ist kein
-//     groesserer Messfehler, sondern KEINE Messung: placeholder=true.
-// Bis v3.4.26 gab es dafuer nur den Texthinweis in der Unsicherheitszeile; die
-// grosse Zahl sah aus wie ein Messwert, die Unsicherheit stand bei +-73 % (bzw.
-// +-22 % nach einer - wirkungslosen - Kalibrierung), Kalibrieren und
-// Trainingspunkte waren moeglich, und der Export trug keinen Vermerk.
+//   - Auto-Belichtung: NIE eine Messung (placeholder=true). Die Kamera haelt die
+//     Bildhelligkeit selbst konstant; womit sie gerade belichtet, erfaehrt eine
+//     Web-App nicht - auch dann nicht, wenn getSettings() Zahlen nennt
+//     (s. readReportedExposure). Der Wert folgt dem Licht deshalb nicht.
+// Bis v3.4.30 galt der Auto-Modus als Messung, sobald Belichtung und ISO
+// "gemeldet" waren. Nach dem Chrome-Quellcode nachgestellt zeigte die App dann bei
+// 20, 73, 300 und 1200 umol immer dieselbe Zahl - ohne Hinweis und kalibrierbar.
 function exposureStatus(hs){
   if(!hs) return{missing:[],placeholder:false};
   const missing=[];
   if(!hs.exposureReported) missing.push('Belichtung');
   if(!hs.isoReported) missing.push('ISO');
-  return{missing:missing,placeholder:missing.length>0&&!hs.constraintsApplied};
+  return{missing:missing,placeholder:!hs.constraintsApplied};
+}
+// Zielband der Belichtungs-Einstellung (mittlere Bildhelligkeit, 0-255), s. tuneExposure.
+const TUNE_Y_MIN=25,TUNE_Y_MAX=220;
+// v3.4.31: Warum gibt es gerade nur einen Platzhalter, und was hilft? Steht in der
+// Unsicherheitszeile hinter "Keine Messung: ". retriesLeft: s. exposureRetry.
+function placeholderReason(hs,retriesLeft){
+  if(!hs||!hs.manualAvailable) return 'Gerät lässt im Browser keine feste Belichtung zu, die Kamera regelt selbst nach';
+  const y=hs.fallbackMode==='exposure-out-of-range'?hs.exposureTuneY:null;
+  const bild=!Number.isFinite(y)?'':y<TUNE_Y_MIN?' (Bild zu dunkel)':y>TUNE_Y_MAX?' (Bild zu hell)':'';
+  return 'Belichtung ließ sich nicht einstellen'+bild+
+    (retriesLeft>0?' – neuer Versuch, sobald das Licht passt':' – Kamera im Licht neu starten');
 }
 // Unsicherheit als "nicht quantifizierbar" kennzeichnen (uRel/uSys/uRand=null).
 // reason: 'exposure' (Platzhalter-Wert) oder 'zero-zone' (Kalibrier-Nullpunkt).
@@ -993,6 +1010,13 @@ function heldReason(o){
   if(!o.qGateOpen) return{kind:'gate',weakest:o.gateWeakest};
   return null;
 }
+// WAS DER MANUELL-NACHWEIS BELEGT - UND WAS NICHT (v3.4.31): Die drei Funktionen
+// hier stuetzen sich auf die GEMELDETE Belichtungszeit. In Chrome ist sie ein Echo
+// des letzten Stellbefehls (s. readReportedExposure): belegt ist damit, dass der
+// Browser den Befehl angenommen hat, nicht, dass die Kamera ihn befolgt. Eine
+// Kamera, die alles ignoriert, gaelte dort weiter als "Manuell". Ein Nachweis ueber
+// die Reaktion des BILDES steht aus, bis eine echte Aufzeichnung vorliegt
+// (HANDOFF Punkt 5).
 // v3.4.22: Hat die Kamera auf einen Rampen-Schritt BEOBACHTBAR reagiert?
 // Vorher galt trail.length>1 (= mehrere Stellversuche) als Nachweis der
 // manuellen Kontrolle - das belegt nur, dass die App es versucht hat.
@@ -1104,13 +1128,18 @@ const appFSM=new AppStatusStateMachine();
 
 let isMeasuring=false,currentFactor=0.0185,currentLightSourceName='SUNLIGHT';
 let isStarting=false;
+// v3.4.31: bricht einen laufenden Start ab, wenn die App in den Hintergrund geht
+// (s. visibilitychange ganz unten). null = gerade nichts abzubrechen.
+let abortStart=null;
 let lastAiUpdate=0,hardwareSettings=null,useSoftwareGain=false;
 // v3.4.22: nach einem Lichtprofil-Wechsel ist currentRawPPFDUncalibrated bis zum
 // ersten Frame mit dem NEUEN Profil noch mit dem alten Faktor gerechnet.
 let profileSwitchPending=false;
 let wbManual=false;
 let customCalibFactor=null,activeStream=null,currentRawPPFD=0,currentRawPPFDUncalibrated=0,frameCount=0,animationFrameId=null;
-let blackFrameCount=0,blackFrameStage=0;
+let blackFrameCount=0,blackHintShown=false;
+const BLACK_HINT_FRAMES=90;
+const BLACK_HINT_MSG='Bild ist ganz schwarz – ist die Linse abgedeckt? Bleibt es auch im Licht schwarz, Kamera neu starten.';
 let blackLevelMeasuring=false;
 let wakeLock=null;
 async function acquireWakeLock(){
@@ -1145,9 +1174,9 @@ const TRAINDATA_KEY='ppfd_traindata_v1';
 // Transmission sich bei jedem Neuanlegen aendert. Zwei Sitzungen am selben
 // Handy sind bereits verschiedene Gruppen.
 //
-// Proxy fuer "ein Aufbau" ist ein Kamerastart. Bewusst NICHT bei
-// revertToAutoExposure() erneuert: dort wechselt die Messkette, der Diffusor
-// bleibt aber liegen - der Betriebsmodus steht ohnehin in hardwareMode.
+// Proxy fuer "ein Aufbau" ist ein Kamerastart. Bewusst NICHT bei einem
+// automatischen Neuversuch der Belichtung erneuert (s. retryManualExposure): der
+// Diffusor bleibt dabei liegen.
 let currentSessionId=null;
 function newSessionId(){
   try{
@@ -1155,13 +1184,38 @@ function newSessionId(){
   }catch(e){}
   return Math.random().toString(16).slice(2,10);
 }
-let exposureDriftStrikes=0,lastExposureCheckFrame=0,exposureLockBaseline=null;
-let lastSwPollFrame=0;
-const SW_POLL_INTERVAL=10;
-const EXPOSURE_CHECK_INTERVAL=60,EXPOSURE_DRIFT_THRESHOLD=0.15,EXPOSURE_DRIFT_STRIKES_LIMIT=3;
+// v3.4.31: Automatischer Neuversuch. Scheitert die Belichtungs-Einstellung beim
+// Start (Kamera abgedeckt, traeger Kamerastart), blieb die App bisher bis zum
+// naechsten Antippen im Auto-Modus - und der misst nicht (s. exposureStatus).
+// Jetzt versucht sie es selbst noch einmal, sobald das Auto-Bild im Zielband
+// liegt, also genug Licht da ist: im Dunkeln waere der Versuch sinnlos.
+// Es geht dabei nichts verloren, angezeigt wird in der Zeit ohnehin nur ein Platzhalter.
+//   - Hoechstens so oft, wie hier Pausen stehen (vor dem 1., 2., 3. Neuversuch):
+//     Eine Kamera, bei der es nie gelingt, soll nicht endlos umstellen.
+//   - Die Pause gibt der Automatik Zeit. Direkt nach dem Rueckfall kommen noch
+//     Bilder mit der letzten manuellen Belichtung an.
+// Den umgekehrten Weg - mitten in der Messung von Manuell auf Auto - gibt es seit
+// v3.4.31 nicht mehr. Er griff bei Schwarzbild (Linse abgedeckt!) und bei
+// "Belichtungs-Drift" und tauschte in beiden Faellen eine Messung gegen eine Zahl,
+// die dem Licht nicht folgt. Die Drift-Pruefung konnte in Chrome zudem nie
+// anschlagen: Sie verglich den letzten Stellbefehl mit sich selbst
+// (s. readReportedExposure).
+const EXPOSURE_RETRY_WAIT_MS=[2000,5000,15000];
+const EXPOSURE_RETRY_BRIGHT_FRAMES=30; // so viele Durchlaeufe am Stueck im Zielband
+const exposureRetry={n:0,running:false,notBefore:0,brightFrames:0};
+function resetExposureRetry(){exposureRetry.n=0;exposureRetry.running=false;exposureRetry.notBefore=0;exposureRetry.brightFrames=0;}
+function exposureRetriesLeft(){
+  if(!hardwareSettings||hardwareSettings.constraintsApplied||!hardwareSettings.manualAvailable) return 0;
+  return Math.max(0,EXPOSURE_RETRY_WAIT_MS.length-exposureRetry.n);
+}
+function exposureRetryDue(yGamma){
+  if(exposureRetry.running||exposureRetriesLeft()===0) return false;
+  exposureRetry.brightFrames=(yGamma>=TUNE_Y_MIN&&yGamma<=TUNE_Y_MAX)?exposureRetry.brightFrames+1:0;
+  return exposureRetry.brightFrames>=EXPOSURE_RETRY_BRIGHT_FRAMES&&performance.now()>=exposureRetry.notBefore;
+}
 let clipCriticalFrames=0,clipEvApplied=false,clipHintShown=false;
 // v3.4.14: true, solange stepDownExposureManual() die Belichtung umstellt.
-// Haelt in der Zeit den Kalman an und setzt den Drift-Check aus (s. dort).
+// Haelt in der Zeit den Kalman an (s. dort).
 let clipStepInProgress=false;
 // v3.4.16: Nach einer Clip-Stufe bleibt die Belichtung kurz - es wird nie
 // wieder hochgeregelt. Geht man danach an eine deutlich dunklere Stelle, wird
@@ -1337,16 +1391,14 @@ let acceptedStreak=0;
 // Die Anzeige ist Median- und Kalman-geglaettet; der Wert, der DAUERHAFT in der
 // Kalibrierung landet, war es nicht. Zwei Faelle, in denen ein Einzelframe
 // daneben liegt, ohne dass die Anzeige es zeigt:
-//   - Software-Fallback: Belichtung/ISO werden nur alle SW_POLL_INTERVAL Frames
-//     gelesen. Regelt die Kamera dazwischen nach, teilt die Formel bis zur
-//     naechsten Abfrage durch den alten Wert (nachgestellt: Licht halbiert,
-//     Belichtung verdoppelt -> 9 Frames lang Rohwert 20,5 statt 10,3).
+//   - Belichtungs-Stufe bei Uebersteuerung: Kommt ein Bild noch mit der alten
+//     Belichtung an, teilt die Formel schon durch die neue (s. waitForFrames).
 //   - Flackernde Lampen und Bewegung: Frame-zu-Frame-Streuung im Prozentbereich.
 // 31 Frames sind 0,5-1 s; ungerade, damit der Median ein echter Messwert ist.
 // Das Fenster enthaelt nur akzeptierte Frames (kein Halt, s. processLoop) und
 // wird verworfen, sobald sich die Rohwert-BASIS aendert (Profil manuell oder
 // per Auto-Erkennung, Software-Gain, Schwarzwert, Kamerastart/-stopp,
-// Belichtungs-Stufe, Rueckfall auf Auto) - calibRawValue() liefert dann
+// Belichtungs-Stufe, neu eingestellte Belichtung) - calibRawValue() liefert dann
 // null, bis es wieder gefuellt ist.
 const CALIB_RAW_WINDOW=31;
 const calibRawMedian=new RollingMedian(CALIB_RAW_WINDOW);
@@ -1463,13 +1515,16 @@ const ctx=canvas.getContext('2d',{willReadFrequently:true});
 let toastQueue=[],toastActive=false,toastLast=null;
 // ===== v3.4.29: Diagnose-Protokoll (HANDOFF.md Punkt 16) =====
 // Feldfall A20s: im Hellen gestartet, Belichtungs-Rampe bis 253 ms ohne Wirkung
-// aufs Bild, Rueckfall auf Auto, danach ~1 statt ~70 umol. Vermutet ist, dass
-// die Kamera Befehle verzoegert umsetzt und nach dem Rueckfall eine veraltete
-// Belichtungszeit meldet - belegt ist es nicht, weil die App nichts davon
-// aufzeichnete. Das Protokoll haelt fest, was die App anfordert, was die
-// Kamera danach meldet, wie hell das Bild ist und - wo der Browser es kann -
+// aufs Bild, Rueckfall auf Auto, danach ~1 statt ~70 umol. Die falsche Zahl nach
+// dem Rueckfall ist erklaert (v3.4.31, s. readReportedExposure). Offen ist, warum
+// die Rampe im Hellen nicht griff - vermutlich alte Bilder (s. waitForFrames),
+// belegt ist es nicht. Das Protokoll haelt fest, was die App anfordert, was der
+// Browser danach meldet, wie hell das Bild ist und - wo der Browser es kann -
 // wann wirklich neue Kamerabilder ankommen (requestVideoFrameCallback; die
 // "Effektive FPS" sind die Bildschirm-Rate, HANDOFF Punkt 14).
+// v3.4.31: 'gemeldet' ist in Chrome KEIN Live-Wert, sondern der letzte eigene
+// Stellbefehl (s. readReportedExposure). Ob die Kamera ihn befolgt, zeigt nur das
+// Bild: 'helligkeit' zusammen mit neueBilderSeitBefehl.
 // Es aendert KEINEN Messwert und bleibt im Speicher der Seite (Ringpuffer,
 // geht beim Neuladen verloren); exportiert wird nur auf Knopfdruck. Enthaelt
 // Geraetename/User-Agent (fuer die Zuordnung gewollt) und - nur mit Rec - kleine
@@ -1524,7 +1579,7 @@ function diagCaps(track){
   }catch(e){return{fehler:String(e&&e.message||e)};}
 }
 // Jeder Stellbefehl an die Kamera laeuft ueber track.applyConstraints - die
-// Huelle protokolliert Anforderung, Ergebnis und was die Kamera DANACH meldet,
+// Huelle protokolliert Anforderung, Ergebnis und was der Browser DANACH meldet,
 // an einer Stelle statt an allen Aufrufern.
 function diagInstrumentTrack(track){
   try{
@@ -1710,9 +1765,10 @@ function sampleFrameY(){
   for(let i=0;i<d.length;i+=32){sum+=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];n++;}
   const y=sum/n;
   // v3.4.29: nur Belichtungs-Einstellung (Tuning/Verify). v3.4.30: dazu, ob seit
-  // dem letzten Stellbefehl ueberhaupt ein neues Kamerabild kam und welche
-  // Belichtung die Kamera JETZT meldet - sonst laesst sich "App wertet alte Bilder
-  // aus" nicht von "Kamera ignoriert den Befehl" unterscheiden (HANDOFF 13/15).
+  // dem letzten Stellbefehl ueberhaupt ein neues Kamerabild kam - sonst laesst sich
+  // "App wertet alte Bilder aus" nicht von "Kamera ignoriert den Befehl"
+  // unterscheiden (HANDOFF 13/15). 'gemeldet' ist der letzte Befehl, kein Messwert
+  // (v3.4.31, s. oben beim Protokoll).
   // Ein neues Bild kann noch mit der alten Belichtung entstanden sein. 0 heisst:
   // seit dem Befehl kam keines (der Zaehler kann etwa einen Bildschirm-Takt
   // nachlaufen, aussagekraeftig ist die 0 also erst einige 10 ms nach dem Befehl).
@@ -1721,6 +1777,35 @@ function sampleFrameY(){
    diag('helligkeit',{y:Math.round(y*10)/10,bildNr:st.bildNr,bildAlter_ms:st.bildAlter_ms,
      neueBilderSeitBefehl:st.bildNr===null?null:diagCam.bilder-diagBefehlBei,gemeldet:g});}
   return y;
+}
+// v3.4.31: Nach einem Stellbefehl erst bewerten, wenn die Bilder ihn zeigen
+// KOENNEN (HANDOFF Punkt 15). Eine Android-Kamera hat bei jedem Befehl noch
+// mehrere Aufnahmen mit der ALTEN Einstellung in Arbeit. Feste 500 ms reichen bei
+// 30 Bildern/s, bei langen Belichtungen oder traegem Kamerastart nicht: Die Rampe
+// regelte dann anhand alter, dunkler Bilder immer weiter hoch.
+// Gewartet wird mindestens minMs und - wo der Browser echte Kamerabilder zaehlt
+// (requestVideoFrameCallback, s. startDiagFrameCounter) - bis FRAMES_AFTER_COMMAND
+// neue da sind, laengstens bis 'until' und nie laenger als FRAMES_WAIT_MAX_MS:
+// Zaehlt ein Browser Bilder nur selten, darf nicht schon der erste Schritt der
+// Rampe ihr ganzes Zeitbudget verbrauchen. Kann er nicht zaehlen (oder hat er noch
+// keines gezaehlt), bleibt es bei minMs. Aufrufen, NACHDEM applyConstraints
+// bestaetigt hat. Chrome zeigt bei der eigenen Kamera immer das neueste Bild und
+// zaehlt jedes, auch bei display:none (web_media_player_ms_compositor.cc) - alte
+// Bilder koennen also nur aus der Kamera selbst kommen.
+// 10: laut Android-Dokumentation "normally 8 or less" Bilder Verzug
+// (REQUEST_PIPELINE_MAX_DEPTH), dazu das beim Befehl gerade belichtete - erst das
+// naechste zeigt den Befehl. Am Kameramodell nachgerechnet
+// (tests/test_messablauf.js), an echten Geraeten nicht nachgemessen. Bei 30
+// Bildern/s sind das 333 ms, dort bleibt es also bei der festen Wartezeit.
+const FRAMES_AFTER_COMMAND=10,FRAMES_WAIT_MAX_MS=3000;
+async function waitForFrames(track,minMs,until=Infinity){
+  const from=diagCam.bilder;
+  until=Math.min(until,performance.now()+FRAMES_WAIT_MAX_MS);
+  await new Promise(r=>setTimeout(r,minMs));
+  while(performance.now()<until&&track.readyState!=='ended'&&(video.readyState<2||
+        (diagCam.verfuegbar&&diagCam.bilder>0&&diagCam.bilder-from<FRAMES_AFTER_COMMAND))){
+    await new Promise(r=>setTimeout(r,50));
+  }
 }
 // v3.3.15 FIX (Review/Tin): PWM-Robustheit für ENTSCHEIDENDE Einzelmessungen.
 // Unter LED-PWM (100-200 Hz) trifft ein einzelnes Frame zufällig eine dunkle
@@ -1766,8 +1851,13 @@ function loadBlackLevel(){
     return Number.isFinite(v)&&v>=0?{r:v,g:v,b:v}:zero;
   }catch(e){return zero;}
 }
+// v3.4.31: Nur mit fester Belichtung. Unter der abgedeckten Linse dreht die
+// Automatik die Verstaerkung auf - der Dunkelwert waere zu hoch und bliebe
+// dauerhaft gespeichert, auch fuer spaetere Messungen im Manuell-Modus.
+const BLACKLEVEL_PLACEHOLDER_MSG='Schwarzwert geht nur mit fester Belichtung: Kamera erst im Licht starten, bis „Hardware-Modus: Manuell“ dasteht, dann hier tippen und die Linse abdecken.';
 async function measureBlackLevel(){
   if(!isMeasuring){showError('Erst Messung starten, dann Linse komplett abdecken.');return;}
+  if(exposureStatus(hardwareSettings).placeholder){showError(BLACKLEVEL_PLACEHOLDER_MSG);return;}
   // v3.3.13 FIX (Review): isMeasuring wurde nur am Anfang geprüft. Stoppte
   // oder wechselte der Nutzer die Kamera während der ~2,5s-Messung, sampelte
   // die Schleife weiter vom stehengebliebenen Canvas (drawImage ist bei
@@ -1889,7 +1979,8 @@ async function tuneExposure(track,cap,startReq){
   let rampEvidence=false,pendingStep=null;
   for(let iter=0;iter<6;iter++){
     if(performance.now()>deadline) break;
-    await new Promise(r=>setTimeout(r,500));
+    await waitForFrames(track,500,deadline); // v3.4.31: nicht auf alten Bildern entscheiden
+    if(track.readyState==='ended') break;    // v3.4.31: inzwischen gestoppt (Neuversuch, Start abgebrochen)
     y=sampleFrameY();
     let stall=0;
     while(Math.abs(y-prevY)<2&&stall<5&&performance.now()<deadline){await new Promise(r=>setTimeout(r,200));y=sampleFrameY();stall++;}
@@ -1898,23 +1989,23 @@ async function tuneExposure(track,cap,startReq){
       pendingStep=null;
     }
     prevY=y;
-    if(y<25&&req<capMax){
+    if(y<TUNE_Y_MIN&&req<capMax){
       pendingStep={dir:1,liveBefore:track.getSettings().exposureTime};
       req=Math.min(req*4,capMax);
       try{await track.applyConstraints({advanced:[{exposureTime:req}]});}catch(e){break;}
       trail.push(req);
-    }else if(y>220&&req>capMin){
+    }else if(y>TUNE_Y_MAX&&req>capMin){
       pendingStep={dir:-1,liveBefore:track.getSettings().exposureTime};
       req=Math.max(req/4,capMin);
       try{await track.applyConstraints({advanced:[{exposureTime:req}]});}catch(e){break;}
       trail.push(req);
     }else break;
   }
-  if(y>220&&req>capMin){
+  if(y>TUNE_Y_MAX&&req>capMin){
     req=Math.max(req/4,capMin);
     try{
       await track.applyConstraints({advanced:[{exposureTime:req}]});
-      await new Promise(r=>setTimeout(r,500));
+      await waitForFrames(track,500,deadline);
       y=sampleFrameY();
       trail.push(req+'(anti-sat)');
     }catch(e){}
@@ -1936,16 +2027,20 @@ async function tuneExposure(track,cap,startReq){
   // vermutlich echtem Lock). Zweiter Skip-Pfad: ohne gemeldete
   // cap.exposureTime-Range war capMax=startReq => testReq===req => Verify
   // wurde stillschweigend komplett übersprungen. Jetzt: Basis ist der vom
-  // Sensor gemeldete LIVE-Ist-Wert (99.98 → Test ~200, verlässt den
+  // Sensor gemeldete Ist-Wert (99.98 → Test ~200, verlässt den
   // Quantisierungs-Bucket garantiert), Richtung ×2/÷2 nach Headroom, und
   // neben der Y-Änderung zählt auch eine beobachtete, richtungs-konsistente
   // Settings-Bewegung als Kausalitäts-Beleg (Suffix Y/S im Trail zeigt,
   // welcher Beleg griff).
+  // v3.4.31: Die 99.98 waren vermutlich KEINE Rasterung des A17. Chrome lässt
+  // Rückmeldungen der Automatik, die nach dem ersten Stellbefehl noch
+  // eintreffen, den gemeldeten Wert überschreiben (VideoCaptureCamera2.java);
+  // 9,998 ms ist 1/100 s, ein typischer Automatik-Wert. Nicht am Gerät belegt.
   // v3.4.4: Eintritt nur, wenn der Block auch noch VOLLSTAENDIG ins Budget
   // passt (s. VERIFY_COST_MS). Lieber kein Verify als ein Verify, das den
   // Watchdog reisst - ohne Beleg greift die bisherige konservative Logik
   // (kein '(verify' im Trail => targetBandMet entscheidet allein).
-  if(trail.length===1 && y>=25 && y<=220 && performance.now()<deadline-VERIFY_COST_MS){
+  if(trail.length===1 && y>=TUNE_Y_MIN && y<=TUNE_Y_MAX && performance.now()<deadline-VERIFY_COST_MS){
     const liveNow=track.getSettings().exposureTime;
     const base=(Number.isFinite(liveNow)&&liveNow>0)?liveNow:req;
     let testReq=base*2;
@@ -1955,12 +2050,14 @@ async function tuneExposure(track,cap,startReq){
       try{
         // v3.4.4: dieselbe Konstante, aus der VERIFY_COST_MS gerechnet wird -
         // sonst laufen Kostenmodell und tatsaechliche Wartezeit auseinander.
+        // v3.4.31: auch hier auf neue Bilder warten - die erste Haelfte nur so
+        // lange, dass die zweite noch ins Budget passt.
         await track.applyConstraints({advanced:[{exposureTime:testReq}]});
-        await new Promise(r=>setTimeout(r,VERIFY_SETTLE_MS));
+        await waitForFrames(track,VERIFY_SETTLE_MS,deadline-VERIFY_COST_MS/2);
         const testY=await sampleFrameYPwm(); // v3.3.15: PWM-robust (s. Helper)
         const liveTest=track.getSettings().exposureTime;
         await track.applyConstraints({advanced:[{exposureTime:req}]});
-        await new Promise(r=>setTimeout(r,VERIFY_SETTLE_MS));
+        await waitForFrames(track,VERIFY_SETTLE_MS,deadline-PWM_SAMPLE_EXTRA*PWM_SAMPLE_GAP_MS);
         y=await sampleFrameYPwm(); // v3.3.15: PWM-robust - ein dunkles PWM-Frame hier verwarf sonst den nachgewiesenen Lock
         const liveBack=track.getSettings().exposureTime;
         const yMoved=Math.abs(testY-y)>5; // nur Zusatzinfo im Trail, kein Beleg
@@ -1971,7 +2068,7 @@ async function tuneExposure(track,cap,startReq){
       }catch(e){/* Verify fehlgeschlagen - trail bleibt bei length===1, kein Beleg, korrekt konservativ */}
     }
   }
-  const targetBandMet=y>=25&&y<=220;
+  const targetBandMet=y>=TUNE_Y_MIN&&y<=TUNE_Y_MAX;
   // v3.3.15 FIX (Review/Tin): Verify-Beleg VOR der Abbruch-Logik auswerten.
   // '(verify' landet nur im Trail, wenn Ursache-Wirkung tatsächlich
   // beobachtet wurde (seit v3.4.25 nur settingsMoved, s. verifyReactionObserved). Ist der Lock damit bewiesen,
@@ -1984,10 +2081,20 @@ async function tuneExposure(track,cap,startReq){
   return {req,trail,finalY:y,targetBandMet,hasVerify,rampEvidence};
 }
 
+// v3.4.31: Waehrend eines Neuversuchs kann gestoppt oder neu gestartet werden - die
+// Debug-Zeile gehoert dann einer anderen Sitzung.
+function showExposureDebug(stream,text){
+  if(activeStream!==stream) return;
+  document.getElementById('debugExpRow').style.display='flex';
+  document.getElementById('debugExpVal').textContent=text+(exposureRetry.n>0?' · Neuversuch '+exposureRetry.n:'');
+}
 async function applyHardwareConstraints(stream){
   const track=stream.getVideoTracks()[0];
   const cap=track.getCapabilities(),set=track.getSettings();
-  const result={iso:set.iso||100,exposureTime:set.exposureTime?set.exposureTime*EXP_UNIT:1/250,frameRate:set.frameRate||30,whiteBalanceMode:set.whiteBalanceMode||'continuous',wbManual:false,constraintsApplied:false,deviceLabel:track.label||'Unbekannt',exposureReported:false,isoReported:false,isoControlled:false};
+  const result={iso:set.iso||100,exposureTime:set.exposureTime?set.exposureTime*EXP_UNIT:1/250,frameRate:set.frameRate||30,whiteBalanceMode:set.whiteBalanceMode||'continuous',wbManual:false,constraintsApplied:false,deviceLabel:track.label||'Unbekannt',exposureReported:false,isoReported:false,isoControlled:false,
+    // v3.4.31: Lohnt ein Neuversuch? Chrome bietet 'manual' auch an, wenn die Kamera
+    // nur ihre Automatik sperren kann - dann fehlt der Belichtungsbereich.
+    manualAvailable:!!(cap.exposureMode?.includes('manual')&&cap.exposureTime)};
   const constraints={};
   if(cap.exposureMode?.includes('manual')){
     constraints.exposureMode='manual';
@@ -2030,8 +2137,7 @@ async function applyHardwareConstraints(stream){
         if(!tuned.targetBandMet&&!tuned.hasVerify){
           console.warn('[PPFD] tuneExposure außerhalb Zielband (finalY='+tuned.finalY.toFixed(1)+'). Fallback auf Auto.');
           const debugStr=`min=${cap.exposureTime?.min ?? '?'} max=${cap.exposureTime?.max ?? '?'} tune=${tuned.trail.join('→')} Y=${tuned.finalY.toFixed(1)} nach=? →FALLBACK`;
-          document.getElementById('debugExpRow').style.display='flex';
-          document.getElementById('debugExpVal').textContent=debugStr;
+          showExposureDebug(stream,debugStr);
           result.exposureTime=1/250;
           result.fallbackMode='exposure-out-of-range';
           return result;
@@ -2045,8 +2151,8 @@ async function applyHardwareConstraints(stream){
         // Belichtung regelte real weiter automatisch. Die Auto-Belichtung
         // normalisiert die Bildhelligkeit, der PPFD-Wert wurde damit
         // weitgehend lichtstärken-unabhängig (Messfehler). Jetzt: ISO/WB
-        // anwenden, aber ehrlich als Software-Fallback deklarieren - der
-        // SW-Poll in processLoop trackt dann exposureTime/ISO live.
+        // anwenden, aber ehrlich als Software-Fallback deklarieren - seit
+        // v3.4.31 ist der grundsätzlich nur ein Platzhalter (exposureStatus).
         await track.applyConstraints({advanced:[constraints]});
         result.isoControlled=constraints.iso!==undefined; // v3.4.28, s. oben
         if(constraints.whiteBalanceMode==='manual'){
@@ -2059,8 +2165,7 @@ async function applyHardwareConstraints(stream){
       const ns=track.getSettings();
       if(result.wbManual && ns.whiteBalanceMode) result.wbManual=ns.whiteBalanceMode==='manual';
       const debugStr=`min=${cap.exposureTime?.min ?? '?'} max=${cap.exposureTime?.max ?? '?'} tune=${result.exposureTuneTrail ?? '–'} Y=${result.exposureTuneY?.toFixed(1) ?? '?'} nach=${ns.exposureTime ?? '?'} →${ns.exposureTime?(ns.exposureTime*EXP_UNIT).toFixed(6):'?'}s`;
-      document.getElementById('debugExpRow').style.display='flex';
-      document.getElementById('debugExpVal').textContent=debugStr;
+      showExposureDebug(stream,debugStr);
       console.log('[PPFD DEBUG]',debugStr);
       // v3.4.26 FIX: Ist-Werte und OB sie gemeldet wurden auch im Manuell-Pfad
       // festhalten (vorher blieben exposureReported/isoReported hier immer false
@@ -2078,7 +2183,7 @@ async function applyHardwareConstraints(stream){
         result.fallbackMode='exposure-unit-mismatch';
         return result;
       }
-      Object.assign(result,readLiveExposure(ns,reqEstimate,EXP_UNIT));
+      Object.assign(result,readReportedExposure(ns,reqEstimate,EXP_UNIT));
       result.frameRate=ns.frameRate||result.frameRate;
       const attemptedManualExposure=(constraints.exposureMode==='manual');
       const modeConfirmed=confirmManualExposure({
@@ -2178,8 +2283,9 @@ function closeCalibModal(){document.getElementById('calibModal').classList.remov
 // und die Kalibrierung blieb dauerhaft.
 const SETTLE_WAIT_MSG='Kamera stellt sich noch ein – warten, bis der Messwert angezeigt wird.';
 const PROFILE_SWITCH_WAIT_MSG='Lichtprofil wurde gerade gewechselt – einen Moment warten, bis der Messwert neu berechnet ist.';
-// v3.4.27: s. exposureStatus(). Das README riet schon bisher davon ab, in diesem
-// Zustand zu kalibrieren oder Trainingspunkte zu speichern - verhindert hat es nichts.
+// v3.4.27/31: Auto-Belichtung ist keine Messung (s. exposureStatus) - also auch
+// keine Grundlage fuer Kalibrierung oder Trainingspunkte.
+const EXPOSURE_PLACEHOLDER_MSG='Die Kamera regelt die Belichtung selbst – der angezeigte Wert ist nur ein Platzhalter. Kalibrieren und Trainingspunkte gehen nur, wenn „Hardware-Modus: Manuell“ dasteht.';
 // v3.4.27: Der Software-Gain-Regler ("Manueller Korrekturfaktor") wird in den
 // Rohwert einmultipliziert - und damit in jeden Kalibrierpunkt. Die
 // Kalibrierung ist dauerhaft, der Regler nicht: jeder Kamerastart setzt ihn auf
@@ -2187,13 +2293,16 @@ const PROFILE_SWITCH_WAIT_MSG='Lichtprofil wurde gerade gewechselt – einen Mom
 // selben Licht 50 - weiterhin als "kalibriert", mit unveraenderter
 // Unsicherheit. Trainingspunkte trugen den Faktor ebenso im Rohwert.
 // Deshalb: beides nur bei neutralem Regler.
+// Seit v3.4.31 greift davor schon die Platzhalter-Sperre: Den Regler gibt es nur im
+// Auto-Modus, und der misst nicht. Die Pruefung bleibt als zweite Sicherung.
 function softwareGainActive(){return useSoftwareGain&&Math.abs(gainController.gain-1)>1e-9;}
 const gainNeutralMsg=()=>'Software-Gain steht auf '+gainController.gain.toFixed(2)+'× – für Kalibrierung und Trainingspunkte erst auf Neutral (1,00×) stellen. Der Regler steckt sonst im gespeicherten Wert und springt beim nächsten Kamerastart zurück.';
-const EXPOSURE_PLACEHOLDER_MSG='Die Kamera regelt die Belichtung selbst und meldet sie nicht – der angezeigte Wert ist nur ein Platzhalter. Kalibrieren und Trainingspunkte sind damit nicht möglich.';
 function applyCalibration(){
-  if(isMeasuring&&!settleTimer.settled){showError(SETTLE_WAIT_MSG);return;}
-  if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. Punkt 4 bei stepDownExposureManual
+  // v3.4.31: vor der Einschwing-Sperre - deren Rat ("warten, bis der Messwert
+  // angezeigt wird") fuehrt im Auto-Modus nirgendwohin, dort kommt keiner.
   if(exposureStatus(hardwareSettings).placeholder){showError(EXPOSURE_PLACEHOLDER_MSG);return;} // v3.4.27
+  if(isMeasuring&&!settleTimer.settled){showError(SETTLE_WAIT_MSG);return;}
+  if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. Punkt 3 bei stepDownExposureManual
   if(softwareGainActive()){showError(gainNeutralMsg());return;} // v3.4.27
   // v3.4.22: Profilwechsel noch nicht eingerechnet -> Rohwert gehoert zum alten Profil.
   if(profileSwitchPending){showError(PROFILE_SWITCH_WAIT_MSG);return;}
@@ -2321,9 +2430,9 @@ async function initTrainDevice(){
 }
 function saveTrainPoint(){
   if(!isMeasuring||!lastFrameSnapshot){showError('Erst Messung starten – Datenpunkt braucht einen Live-Frame.');return;}
+  if(exposureStatus(hardwareSettings).placeholder){showError(EXPOSURE_PLACEHOLDER_MSG);return;} // v3.4.27, s. applyCalibration
   if(!settleTimer.settled){showError(SETTLE_WAIT_MSG);return;} // v3.4.18, s. applyCalibration
   if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. applyCalibration
-  if(exposureStatus(hardwareSettings).placeholder){showError(EXPOSURE_PLACEHOLDER_MSG);return;} // v3.4.27, s. applyCalibration
   if(softwareGainActive()){showError(gainNeutralMsg());return;} // v3.4.27, s. applyCalibration
   // v3.4.27: lastFrameSnapshot stammt noch aus dem Frame VOR dem Profilwechsel
   // (anderes Profil, anderer Rohwert) - derselbe Moment, den applyCalibration sperrt.
@@ -2477,6 +2586,13 @@ async function startCamera(){
      diag('start',{kamera:cameraFacing,geraet:tr&&tr.label,faehigkeiten:tr?diagCaps(tr):null,einstellungen:tr?diagSettings(tr):null});
      diagInstrumentTrack(tr);}
     const watchdog=new Promise((_,reject)=>{wdTimer=setTimeout(()=>reject(new Error('watchdog-timeout')),15000);});
+    // v3.4.31: Geht die App waehrend des Starts in den Hintergrund, gibt Android die
+    // Kamera frei und oeffnet sie danach OHNE die Belichtungs-Einstellungen wieder
+    // (video_capture_manager.cc). Der Start liefe weiter und meldete "Manuell",
+    // waehrend die Automatik regelt. Bei laufender Messung stoppt die App deshalb
+    // schon immer - der Start war die Luecke.
+    const hidden=new Promise((_,reject)=>{abortStart=()=>reject(new Error('start-hidden'));});
+    if(document.hidden) abortStart();
     await Promise.race([(async()=>{
     if(startAborted){abortCleanup();return;}
     video.srcObject=activeStream;
@@ -2496,22 +2612,16 @@ async function startCamera(){
       });
     }finally{videoReadyAC.abort();}
     if(startAborted){abortCleanup();return;}
-    blackFrameStage=0;blackFrameCount=0;exposureDriftStrikes=0;lastExposureCheckFrame=0;exposureLockBaseline=null;
-    lastSwPollFrame=0;
-    clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
+    blackFrameCount=0;blackHintShown=false;resetExposureRetry();
     setStep('3/4 Belichtung einstellen...');
-    hardwareSettings=await applyHardwareConstraints(activeStream);
-    diag('ergebnis',{modus:hardwareSettings.constraintsApplied?'manuell':'software',rueckfall:hardwareSettings.fallbackMode||null,
-      belichtung_s:hardwareSettings.exposureTime,iso:hardwareSettings.iso,belichtungGemeldet:hardwareSettings.exposureReported,
-      isoGemeldet:hardwareSettings.isoReported,isoGesteuert:hardwareSettings.isoControlled,rampe:hardwareSettings.exposureTuneTrail??null,
-      rampeY:hardwareSettings.exposureTuneY??null,beleg:hardwareSettings.exposureTuneRampVerified??null}); // v3.4.29
+    // v3.4.31: erst pruefen, dann uebernehmen - ein abgebrochener Start, der spaet
+    // zurueckkommt, ueberschrieb sonst die Einstellungen des naechsten.
+    const hs=await applyHardwareConstraints(activeStream);
     if(startAborted){abortCleanup();return;}
+    hardwareSettings=hs;
     setStep('4/4 Fertigstellen...');
-    const mode=hardwareSettings.constraintsApplied?'Manuell':(hardwareSettings.fallbackMode?'Software':'Auto');
-    const modeSuffix=hardwareSettings.fallbackMode?` (${hardwareSettings.fallbackMode})`:'';
-    document.getElementById('deviceInfo').textContent=`Gerät: ${hardwareSettings.deviceLabel} · ${mode}${modeSuffix} · ${hardwareSettings.frameRate?.toFixed(0)||'?'} fps`;
+    beginMeasurementChain();
     document.getElementById('hardwareRow').style.display='flex';
-    document.getElementById('hardwareVal').textContent=mode+modeSuffix;
     document.getElementById('clippingRow').style.display='flex';
     document.getElementById('signalRow').style.display='flex';
     document.getElementById('uniformityRow').style.display='flex';
@@ -2519,23 +2629,10 @@ async function startCamera(){
     document.getElementById('qualityStatus').style.display='block';
     document.getElementById('fpsRow').style.display='flex';
     document.getElementById('stepRow').style.display='flex';
-    useSoftwareGain=!hardwareSettings.constraintsApplied;
-    wbManual=hardwareSettings.wbManual||false;
-    lightDetector.unlock();
-    if(useSoftwareGain){
-      document.getElementById('gainControl').classList.add('visible');
-      document.getElementById('gainSlider').value=1.0;
-      document.getElementById('gainValue').textContent='1.00×';
-    }
-    kalman.r=hardwareSettings.constraintsApplied?2.5:8.0;
-    kalman.reset(); // v3.4.6: dieselbe Methode wie revertToAutoExposure() - beide Pfade duerfen nicht auseinanderlaufen
-    settleTimer.reset();gainController.reset();appFSM.reset();temporalStats.reset();ppfdMedian.reset();acceptedStreak=0;calibRawMedian.reset();
     frameCount=0;lastFrameTime=0;smoothedFps=hardwareSettings.frameRate||30;
     canvasFailStreak=0; // v3.4.6: sonst startet eine neue Sitzung mit dem Reststand der alten
     currentSessionId=newSessionId(); // v3.4.8: neuer Aufbau => neue Gruppe (s. TRAINDATA_KEY)
     pixelStep=4;stepTransitionAccum=0;
-    lastFlickerResult={isFlickering:false,modulation:"0.0",freq:"N/A"};
-    flickerResultFresh=false;
     flickerReliable=true;lowFpsFrameCount=0;
     setButtonState('measuring');
     document.getElementById('statusDot').classList.add('active');
@@ -2543,18 +2640,86 @@ async function startCamera(){
     await acquireWakeLock();
     if(startAborted){abortCleanup();isMeasuring=false;return;}
     animationFrameId=requestAnimationFrame(processLoop);
-    })(),watchdog]);
+    })(),watchdog,hidden]);
   }catch(err){
     startAborted=true;
     abortCleanup(); // v3.3.16: eigenen Stream stoppen (ersetzt doppelte Logik)
     isMeasuring=false;setButtonState('idle');
     document.getElementById('statusDot').className='status-dot error';
-    if(err.message==='watchdog-timeout') showError('Start hat >15s gedauert und wurde abgebrochen (zuletzt: '+lastStartStep+'). Bitte erneut versuchen.');
+    if(err.message==='start-hidden') showError('Start abgebrochen (Tab im Hintergrund) – bitte noch einmal starten.');
+    else if(err.message==='watchdog-timeout') showError('Start hat >15s gedauert und wurde abgebrochen (zuletzt: '+lastStartStep+'). Bitte erneut versuchen.');
     else if(err.name==='NotAllowedError') showError('Kamera-Zugriff verweigert.');
     else if(err.name==='NotFoundError') showError('Keine Kamera gefunden.');
     else if(err.name==='NotReadableError') showError('Kamera wird bereits verwendet.');
     else showError('Kamera-Fehler: '+err.message);
-  }finally{isStarting=false;clearTimeout(wdTimer);}
+  }finally{isStarting=false;abortStart=null;clearTimeout(wdTimer);}
+}
+
+// v3.4.31: Gemeinsamer Schluss von Kamerastart und Neuversuch, direkt nach
+// applyHardwareConstraints(). Beide beginnen eine NEUE Messkette: Modus und
+// Belichtung sind andere, also darf nichts aus der Zeit davor weiterleben. Was
+// sonst passiert, zeigte v3.4.6 am frueheren Rueckfall auf Auto:
+// 1) Kalman: Waehrend des Einschwingens wird update() nicht aufgerufen, das alte x
+//    ueberlebt. Simuliert mit eingeschwungenem x=600 und neuem Ist-Wert 200: erster
+//    angezeigter Wert 589 (194 % daneben).
+// 2) temporalStats: Der 30er-Puffer haelt yMean_lin ueber den Wechsel hinweg. Ein
+//    gemischter Puffer (25x dunkel, 5x hell) ergibt temporalCV = 1.16, damit
+//    qStability = 0 und Q = 0 - fuer einen Uebergang, der keine Instabilitaet ist.
+// ppfdMedian ebenso: Sein Fenster haelt sonst fuenf Werte aus der alten Kette.
+function beginMeasurementChain(){
+  const hs=hardwareSettings;
+  diag('ergebnis',{versuch:exposureRetry.n,modus:hs.constraintsApplied?'manuell':'software',rueckfall:hs.fallbackMode||null,
+    belichtung_s:hs.exposureTime,iso:hs.iso,belichtungGemeldet:hs.exposureReported,
+    isoGemeldet:hs.isoReported,isoGesteuert:hs.isoControlled,rampe:hs.exposureTuneTrail??null,
+    rampeY:hs.exposureTuneY??null,beleg:hs.exposureTuneRampVerified??null}); // v3.4.29; versuch: v3.4.31, 0 = Start
+  const mode=(hs.constraintsApplied?'Manuell':(hs.fallbackMode?'Software':'Auto'))+(hs.fallbackMode?` (${hs.fallbackMode})`:'');
+  document.getElementById('deviceInfo').textContent=`Gerät: ${hs.deviceLabel} · ${mode} · ${hs.frameRate?.toFixed(0)||'?'} fps`;
+  document.getElementById('hardwareVal').textContent=mode;
+  document.getElementById('warmupTitle').textContent=SETTLE_TITLE;
+  useSoftwareGain=!hs.constraintsApplied;
+  wbManual=hs.wbManual||false;
+  lightDetector.unlock();
+  if(useSoftwareGain) document.getElementById('gainControl').classList.add('visible');
+  else document.getElementById('gainControl').classList.remove('visible');
+  document.getElementById('gainSlider').value=1.0;
+  document.getElementById('gainValue').textContent='1.00×';
+  kalman.r=hs.constraintsApplied?2.5:8.0;
+  kalman.reset();
+  settleTimer.reset();gainController.reset();appFSM.reset();temporalStats.reset();ppfdMedian.reset();acceptedStreak=0;calibRawMedian.reset();
+  lastQuality=null;lastUncertainty=null;
+  lastFlickerResult={isFlickering:false,modulation:"0.0",freq:"N/A"};flickerResultFresh=false;
+  clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
+  exposureRetry.brightFrames=0;
+  exposureRetry.notBefore=performance.now()+(EXPOSURE_RETRY_WAIT_MS[exposureRetry.n]??0);
+}
+// v3.4.31: Belichtung noch einmal einstellen (s. exposureRetry). Solange das laeuft,
+// wertet processLoop keine Bilder aus: Belichtung und Bild passen nicht zusammen.
+const SETTLE_TITLE='KAMERA STELLT SICH EIN...',RETRY_TITLE='BELICHTUNG WIRD NEU EINGESTELLT...';
+async function retryManualExposure(){
+  const stream=activeStream;
+  exposureRetry.running=true;exposureRetry.n++;
+  const max=EXPOSURE_RETRY_WAIT_MS.length;
+  diag('neuversuch',{versuch:exposureRetry.n,von:max,vorher:hardwareSettings.fallbackMode||null});
+  document.getElementById('warmupTitle').textContent=RETRY_TITLE;
+  document.getElementById('warmupText').textContent='Versuch '+exposureRetry.n+' von '+max;
+  document.getElementById('warmupFill').style.width='0%';
+  document.getElementById('warmupOverlay').classList.add('active');
+  let hs=null,timer=null;
+  try{
+    // Wie der Watchdog beim Start: Eine Kamera, die auf einen Stellbefehl nie
+    // antwortet, darf die App nicht haengen lassen.
+    hs=await Promise.race([applyHardwareConstraints(stream),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('retry-timeout')),15000);})]);
+  }catch(e){console.warn('[PPFD] Neuversuch der Belichtung fehlgeschlagen:',e);}
+  finally{clearTimeout(timer);}
+  // Gestoppt oder neu gestartet: Zustand und Anzeige gehoeren einer anderen Sitzung.
+  if(activeStream!==stream||!isMeasuring) return;
+  if(!hs){stopCamera();showError('Kamera reagiert nicht auf die Belichtungs-Einstellung – Messung gestoppt. Bitte neu starten.');return;}
+  exposureRetry.running=false;
+  hardwareSettings=hs;
+  beginMeasurementChain();
+  if(hs.constraintsApplied) showError('Belichtung eingestellt – die App misst jetzt im Manuell-Modus.');
+  else if(exposureRetriesLeft()===0) showError('Belichtung ließ sich auch nach '+max+' Neuversuchen nicht einstellen – angezeigt wird nur ein Platzhalter. Kamera im Licht neu starten.');
 }
 
 function stopCamera(){
@@ -2563,8 +2728,7 @@ function stopCamera(){
   isMeasuring=false;
   releaseWakeLock();
   clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
-  blackFrameCount=0;blackFrameStage=0;exposureDriftStrikes=0;lastExposureCheckFrame=0;exposureLockBaseline=null;
-  lastSwPollFrame=0;
+  blackFrameCount=0;blackHintShown=false;resetExposureRetry();
   if(animationFrameId){cancelAnimationFrame(animationFrameId);animationFrameId=null;}
   if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}
   if(video.srcObject) video.srcObject=null;
@@ -2588,6 +2752,7 @@ function stopCamera(){
   document.getElementById('flickerVal').textContent='OK';
   document.getElementById('flickerVal').style.color='';
   document.getElementById('ppfdVal').textContent='–––';
+  document.getElementById('ppfdVal').style.opacity=''; // v3.4.31: blieb nach Platzhalter/Halt abgedunkelt
   document.getElementById('dliVal').textContent='DLI 12h: – · 18h: – mol·m⁻²·d⁻¹';
   document.getElementById('uncertaintyVal').textContent='–';
   setCalibRangeLine(''); // v3.4.11: Warnung nicht ueber das Stoppen hinaus stehen lassen
@@ -2666,24 +2831,21 @@ async function applyAntiClippingEV(){
 // Sensor weiter bis zum Neustart, und gekappte Pixel druecken den Mittelwert:
 // die Anzeige faellt zu niedrig aus (README, "Bekannte Grenzen" Punkt 4).
 //
-// Bewusst Herunterregeln statt Rueckfall auf Auto-Belichtung: ein
-// nachgewiesener manueller Lock ist die bessere Messkette (kalman.r 2.5 statt
-// 8.0, kein Nachregeln durch die Kamera-AE), und das Projekt haelt ihn auch
-// sonst bewusst, statt zurueckzufallen (README Punkt 3). Die Stufe ist
+// Bewusst Herunterregeln statt Rueckfall auf Auto-Belichtung: Nur mit fester
+// Belichtung misst die App ueberhaupt (s. exposureStatus). Die Stufe ist
 // dieselbe wie in der Tuning-Rampe (Faktor 4) - die Belichtung landet also auf
 // einem Punkt, den die Rampe selbst haette waehlen koennen.
 //
 // Drei Dinge muessen dabei stimmen, sonst ist der Fix schlimmer als der Fehler:
 // 1) Die Formel teilt durch hardwareSettings.exposureTime. Wird die Belichtung
 //    gekuerzt, ohne den Wert nachzuziehen, faellt die Anzeige um Faktor 4.
-// 2) Der Drift-Check vergleicht alle 60 Frames mit exposureLockBaseline. Eine
-//    absichtliche 4x-Stufe saehe er als 75 % Drift, zaehlte drei Strikes und
-//    schaltete auf Auto zurueck - der Fix unterliefe sich selbst. Deshalb wird
-//    die Baseline umgesetzt und der Check waehrend der Umstellung ausgesetzt.
-// 3) Waehrend der Settle-Zeit kommen Frames mit neuer Belichtung an, waehrend
+// 2) Waehrend der Settle-Zeit kommen Frames mit neuer Belichtung an, waehrend
 //    die Formel noch durch die alte teilt. Der Aufrufer haelt deshalb den
-//    Kalman an, solange clipStepInProgress gesetzt ist.
-// 4) v3.4.20: Dasselbe gilt fuer alles, was einen Wert DAUERHAFT festschreibt.
+//    Kalman an, solange clipStepInProgress gesetzt ist. Umgekehrt genauso: Der
+//    Wert wird erst umgestellt, wenn neue Bilder da sind (v3.4.31,
+//    s. waitForFrames) - sonst landeten bei einer traegen Kamera alte Bilder,
+//    geteilt durch die neue Belichtung, im Median-Fenster (bis zum 4-Fachen).
+// 3) v3.4.20: Dasselbe gilt fuer alles, was einen Wert DAUERHAFT festschreibt.
 //    In dieser Phase tragen currentRawPPFDUncalibrated und lastFrameSnapshot
 //    Werte, die um CLIP_STEP_FACTOR zu niedrig sind (neue, kuerzere Belichtung
 //    im Bild, alte, laengere im Nenner). Gefaehrlich ist der Moment, in dem das
@@ -2698,7 +2860,7 @@ async function applyAntiClippingEV(){
 // als gescheitert und der Aufrufer zeigt den bisherigen Hinweis.
 const CLIP_STEP_FACTOR=4;
 // v3.4.20: Waehrend der Umstellung duerfen weder Kalibrierung noch Trainingspunkt
-// festgeschrieben werden - s. Punkt 4 oben.
+// festgeschrieben werden - s. Punkt 3 oben.
 const CLIP_STEP_WAIT_MSG='Belichtung wird gerade angepasst – einen Moment warten, dann erneut versuchen.';
 // v3.4.15: Kosinus-Korrektor ist die Empfehlung (README), Papier nur
 // Notbehelf - "Diffusor verstaerken" passte nur auf Papier.
@@ -2716,9 +2878,9 @@ async function stepDownExposureManual(){
   if(target>=cur*0.95) return {ok:false,reason:'at-min'};
   try{await track.applyConstraints({advanced:[{exposureTime:target}]});}
   catch(e){return {ok:false,reason:'rejected'};}
-  await new Promise(r=>setTimeout(r,VERIFY_SETTLE_MS));
-  // Gestoppt, neu gestartet oder inzwischen auf Auto gefallen: nichts anfassen,
-  // der Zustand gehoert dann einer anderen Messkette.
+  await waitForFrames(track,VERIFY_SETTLE_MS);
+  // Gestoppt oder neu gestartet: nichts anfassen, der Zustand gehoert dann einer
+  // anderen Messkette.
   if(!isMeasuring||activeStream!==stream||!hardwareSettings?.constraintsApplied) return {ok:false,reason:'aborted'};
   let live;
   try{live=track.getSettings().exposureTime;}catch(e){live=undefined;}
@@ -2727,7 +2889,6 @@ async function stepDownExposureManual(){
   if(!Number.isFinite(live)||live>(cur+target)/2) return {ok:false,reason:'no-effect'};
   const liveSec=live*EXP_UNIT;
   hardwareSettings.exposureTime=liveSec;
-  exposureLockBaseline=liveSec;exposureDriftStrikes=0;
   // temporalStats haelt yMean_lin, das NICHT belichtungsnormiert ist - ein
   // gemischter Puffer taeuschte Instabilitaet vor (vgl. v3.4.6). ppfdMedian
   // haelt Werte aus der uebersteuerten Phase, die zu niedrig sind.
@@ -2736,52 +2897,6 @@ async function stepDownExposureManual(){
   // Stufe scharf schalten (s. lowSignalAfterStep).
   clipSteppedDown=true;lowAfterStepFrames=0;lowAfterStepHintShown=false;
   return {ok:true,from:cur,to:live};
-}
-
-async function revertToAutoExposure(reason){
-  diag('rueckfall',{grund:reason||'auto-revert'}); // v3.4.29
-  try{
-    const track=activeStream?.getVideoTracks()[0];
-    if(track) await track.applyConstraints({advanced:[{exposureMode:'continuous',whiteBalanceMode:'continuous'}]});
-  }catch(e){console.warn('Auto-Revert fehlgeschlagen:',e);}
-  if(hardwareSettings){hardwareSettings.constraintsApplied=false;hardwareSettings.fallbackMode=reason||'auto-revert';}
-  useSoftwareGain=true;
-  clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
-  document.getElementById('gainControl').classList.add('visible');
-  // v3.3.13 FIX (Review): Slider-Knopf mit dem tatsächlichen Gain
-  // synchronisieren - der DOM-Wert konnte noch aus einer früheren Session
-  // stammen (z.B. 2,5×), während effektiv 1,00× wirkte.
-  document.getElementById('gainSlider').value=gainController.gain;
-  document.getElementById('gainValue').textContent=gainController.gain.toFixed(2)+'×';
-  document.getElementById('hardwareVal').textContent='Auto (Fallback: '+(reason||'auto-revert')+')';
-  kalman.r=8.0;
-  // v3.4.6 FIX (Review/Sonnet): Beim Umschalten auf Software-Gain aendert sich
-  // die Messkette komplett - bisher wurde nur settleTimer zurueckgesetzt,
-  // der Schaetzzustand blieb stehen. Zwei messbare Folgen:
-  //
-  // 1) Kalman: waehrend des Warmups wird update() gar nicht aufgerufen (die
-  //    Anzeige zeigt '–––'), das alte x ueberlebt also die vollen 300 Frames
-  //    unangetastet. Danach startet die Schaetzung beim ALTEN Wert. Simuliert
-  //    mit eingeschwungenem x=600 und neuem Ist-Wert 200: erster angezeigter
-  //    Wert 589 (194% daneben), 5% Restfehler erst nach 79 Frames (~2,6s bei
-  //    30fps) - r=8.0 macht die Annaeherung zusaetzlich traege.
-  // 2) temporalStats: der 30er-Ringpuffer haelt yMean_lin ueber den
-  //    Moduswechsel hinweg. Ein gemischter Puffer (25x dunkel/manuell, 5x hell/
-  //    auto) ergibt temporalCV = 1.16 - qStability faellt auf 0, damit Q = 0.
-  //    Seit dem Q-Gate (v3.4.3) haelt das den Kalman zusaetzlich an und meldet
-  //    "gehalten: Stabilitaet" fuer einen Uebergang, der keine Instabilitaet
-  //    ist; u_temporal wird gleichzeitig auf >100% aufgeblaeht.
-  //
-  // Der Startpfad in startCamera() macht genau diese Resets laengst - hier
-  // fehlten sie schlicht. ppfdMedian ebenso: sein Fenster haelt sonst fuenf
-  // Werte aus der alten Messkette.
-  kalman.reset();
-  temporalStats.reset();
-  ppfdMedian.reset();acceptedStreak=0;calibRawMedian.reset();
-  lastQuality=null;lastUncertainty=null;
-  settleTimer.reset();
-  wbManual=false;
-  lightDetector.unlock();
 }
 
 function processLoop(timestamp){
@@ -2820,7 +2935,8 @@ function processLoop(timestamp){
   // v3.3.13: Check vor drawImage/analyzeFrame gezogen - spart die komplette
   // Frame-Analyse pro Frame während der Messung und hält auch die
   // FPS-/Uniformitäts-Anzeige von den Dunkel-Frames sauber.
-  if(blackLevelMeasuring){animationFrameId=requestAnimationFrame(processLoop);return;}
+  // v3.4.31: ebenso waehrend eines Neuversuchs (s. retryManualExposure).
+  if(blackLevelMeasuring||exposureRetry.running){animationFrameId=requestAnimationFrame(processLoop);return;}
 
   pixelStep=updatePixelStep(pixelStep,kalman.innovation);
 
@@ -2862,61 +2978,30 @@ function processLoop(timestamp){
   const clippingPixels=frame.clippingPixels,sampledPixels=frame.sampledPixels;
   lastUniformityCV=frame.uniformity.cv;
 
+  // v3.4.31: Ganz schwarzes Bild. Bis v3.4.30 schaltete die App nach 90 Frames auf
+  // Auto-Belichtung - ausgeloest vom normalen Abdecken der Linse (Schwarzwert, Handy
+  // umgedreht). Danach zeigte sie bei jedem Licht dieselbe Zahl. Schwarz heisst im
+  // Manuell-Modus schlicht: kein Licht, also 0. Es bleibt bei einem Hinweis je
+  // Dunkelphase (scharf erst wieder bei brauchbarem Signal, s. unten).
   if(yMean_gamma===0){
-    blackFrameCount++;
-    if(blackFrameCount>=90){
-      if(blackFrameStage===0&&hardwareSettings?.constraintsApplied){blackFrameStage=1;blackFrameCount=0;revertToAutoExposure('black-frame');showError('Sensor lieferte Schwarzbild im Manuell-Modus – automatisch auf Auto-Belichtung umgeschaltet.');}
-      else if(blackFrameStage<2){blackFrameStage=2;showError('Keine Bilddaten vom Sensor (dauerhaft Schwarzbild). Kamera neu starten oder anderes Gerät testen.');}
+    if(++blackFrameCount>=BLACK_HINT_FRAMES&&!blackHintShown){
+      blackHintShown=true;
+      diag('schwarzbild',{modus:hardwareSettings?.constraintsApplied?'manuell':'software'});
+      showError(BLACK_HINT_MSG);
     }
   }else{blackFrameCount=0;}
 
-  // v3.4.14: waehrend einer absichtlichen Belichtungs-Stufe aussetzen - der
-  // Check saehe die 4x-Aenderung als Drift und schaltete auf Auto zurueck.
-  // lastExposureCheckFrame bleibt dabei stehen, der Check laeuft also direkt
-  // nach der Umstellung gegen die neue Baseline.
-  if(hardwareSettings?.constraintsApplied && activeStream && !clipStepInProgress && (frameCount-lastExposureCheckFrame)>=EXPOSURE_CHECK_INTERVAL){
-    lastExposureCheckFrame=frameCount;
-    const track=activeStream.getVideoTracks()[0];
-    if(track){
-      const liveSettings=track.getSettings();
-      const liveExpSec=liveSettings.exposureTime?liveSettings.exposureTime*EXP_UNIT:null;
-      if(liveExpSec){
-        if(exposureLockBaseline===null) exposureLockBaseline=hardwareSettings.exposureTime>0?hardwareSettings.exposureTime:liveExpSec;
-        const drift=Math.abs(liveExpSec-exposureLockBaseline)/exposureLockBaseline;
-        if(drift>EXPOSURE_DRIFT_THRESHOLD){
-          exposureDriftStrikes++;
-          console.warn(`[PPFD] Belichtungs-Drift: Baseline ${exposureLockBaseline.toFixed(6)}s, live ${liveExpSec.toFixed(6)}s (${(drift*100).toFixed(0)}% kumulativ), Strike ${exposureDriftStrikes}/${EXPOSURE_DRIFT_STRIKES_LIMIT}`);
-          if(exposureDriftStrikes>=EXPOSURE_DRIFT_STRIKES_LIMIT){
-            revertToAutoExposure('exposure-drift');
-            showError('Belichtung driftet vom manuellen Lock ab – Sensor regelt intern nach. Auf Software-Gain umgeschaltet.');
-            exposureDriftStrikes=0;exposureLockBaseline=null;
-          }
-        }else{
-          exposureDriftStrikes=0;
-          hardwareSettings.exposureTime=liveExpSec;
-          hardwareSettings.exposureReported=true; // v3.4.26
-        }
-      }
-    }
-  }
-
-  if(hardwareSettings&&!hardwareSettings.constraintsApplied&&activeStream&&(frameCount-lastSwPollFrame)>=SW_POLL_INTERVAL){
-    lastSwPollFrame=frameCount;
-    const swTrack=activeStream.getVideoTracks()[0];
-    if(swTrack){
-      // v3.4.21: readLiveExposure merkt sich, ob das Geraet etwas gemeldet hat
-      // (Anzeige: "Belichtung nicht gemeldet"). getSettings() ist billig - der
-      // Takt ist von 60 auf SW_POLL_INTERVAL Frames gesenkt: bei einem
-      // Lichtwechsel rechnete die Formel bis zu 1 s mit veralteter Belichtung.
-      let swSet=null;try{swSet=swTrack.getSettings();}catch(e){}
-      Object.assign(hardwareSettings,readLiveExposure(swSet,hardwareSettings,EXP_UNIT));
-    }
+  if(exposureRetryDue(yMean_gamma)){
+    retryManualExposure().catch(e=>console.warn('[PPFD] Neuversuch:',e));
+    animationFrameId=requestAnimationFrame(processLoop);
+    return;
   }
 
   const rowAverages=frame.rowAverages;
 
   const signalStatus=classifySignal(yMean_lin);
   currentSignalLevel=signalStatus.level;
+  if(signalStatus.level==='ok') blackHintShown=false;
   document.getElementById('signalVal').textContent=signalStatus.label;
   document.getElementById('signalVal').style.color=signalStatus.color;
 
@@ -2942,7 +3027,7 @@ function processLoop(timestamp){
     temporalCV:temporalStats.cv(),
     yMeanLin:yMean_lin
   });
-  // v3.4.27: Platzhalter-Wert (Auto-Belichtung ohne Meldung) -> keine Prozentzahl.
+  // v3.4.27: Platzhalter-Wert (Auto-Belichtung) -> keine Prozentzahl.
   const expStat=exposureStatus(hardwareSettings);
   if(expStat.placeholder) lastUncertainty=markUnquantifiable(lastUncertainty,'exposure');
 
@@ -2951,7 +3036,9 @@ function processLoop(timestamp){
     // v3.4.14: nicht eskalieren, waehrend eine Umstellung noch laeuft.
     if(clipCriticalFrames>=CLIP_ESCALATE_FRAMES&&!clipStepInProgress){
       clipCriticalFrames=0;
-      if(useSoftwareGain&&!clipEvApplied){
+      // v3.4.31: Steht noch ein Neuversuch aus, stellt der die Belichtung selbst
+      // passend ein - kein EV-Befehl dazwischen.
+      if(useSoftwareGain&&!clipEvApplied&&exposureRetriesLeft()===0){
         clipEvApplied=true;
         applyAntiClippingEV().then(ok=>{
           if(ok) showError('Dauerhaft übersteuert – Belichtungskorrektur (EV) nach unten angefordert.');
@@ -2993,7 +3080,9 @@ function processLoop(timestamp){
     clipCriticalFrames=0;
   }
   // v3.4.16: dauerhaft schwaches Signal nach einer Clip-Stufe -> Neustart-Hinweis.
-  if(lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);
+  // v3.4.31: nicht bei ganz schwarzem Bild - da ist die Linse abgedeckt (s. oben),
+  // ein Neustart hilft nicht.
+  if(yMean_gamma>0&&lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);
 
   const settleStatus=settleTimer.update();
   if(!settleStatus.isWarmedUp){
@@ -3086,7 +3175,7 @@ function processLoop(timestamp){
     // Fall aus HANDOFF.md Punkt 6: ob die Kamera die ISO dann nachregelt, laesst
     // sich an diesen Datenpunkten pruefen (Rohwert gegen Referenz bei
     // verschiedenen Helligkeiten).
-    // Nur im Manuell-Modus 1: Nach einem Rueckfall auf Auto-Belichtung regelt die
+    // Nur im Manuell-Modus 1: Nach gescheiterter Belichtungs-Einstellung regelt die
     // Kamera die ISO wieder selbst, auch wenn die App sie vorher gesetzt hatte.
     isoGesteuert:hardwareSettings?((hardwareSettings.constraintsApplied&&hardwareSettings.isoControlled)?1:0):null,
     rawPPFDUncalibrated:currentRawPPFDUncalibrated,
@@ -3148,14 +3237,6 @@ function processLoop(timestamp){
   // Der Median wird auch bei gehaltenem Kalman weiter gefuettert, damit das
   // Fenster beim Zurueckkommen nicht mit veralteten Werten startet.
   const medianPPFD=ppfdMedian.push(rawPPFD);
-  // v3.4.21: Software-Fallback ohne gemeldete Belichtung -> Formel rechnet mit
-  // einem geratenen Wert (s. readLiveExposure).
-  // v3.4.22: auch ISO beruecksichtigen (isoReported wurde erfasst, aber nie
-  // ausgewertet) - die Formel teilt durch ISO*Belichtungszeit.
-  // v3.4.26 FIX: gilt in JEDEM Modus. Vorher war der Manuell-Modus pauschal
-  // ausgenommen, obwohl auch dort ein Geraet Belichtung/ISO nicht melden kann.
-  // v3.4.27: als exposureStatus() ausgelagert (expStat, weiter oben berechnet) -
-  // der Hinweis nennt jetzt, WAS fehlt, und unterscheidet Hinweis von Platzhalter.
   // v3.4.27: Altkalibrierung nur melden, wo sie sich auswirkt (s. isoModelShift).
   const isoShift=(calibIsoLegacy&&customCalibFactor!==null)?isoModelShift(effectiveISO):1;
   const isoLegacyAffects=Math.abs(isoShift-1)>ISO_SHIFT_NOTICE;
@@ -3201,7 +3282,7 @@ function processLoop(timestamp){
     const fehlt=expStat.missing.join('/');
     const uText=uQuantifiable?'Unsicherheit ±'+(uExp*100).toFixed(0)+' % (k=2)'
       :(lastUncertainty.unquantifiableReason==='exposure'
-        ?'Keine Messung: Kamera regelt selbst nach und meldet '+fehlt+' nicht – Wert ist nur ein Platzhalter'
+        ?'Keine Messung: '+placeholderReason(hardwareSettings,exposureRetriesLeft())
         :'Unsicherheit nicht zuverlässig quantifizierbar (nahe Kalibrier-Nullpunkt)');
     // v3.4.10: Geltungsbereich der Kalibrierung mit anzeigen. Bewusst in
     // dieser Zeile - sie beantwortet die Frage "wie sehr kann ich der Zahl
@@ -3263,9 +3344,10 @@ function processLoop(timestamp){
     badgeEl.style.color='var(--amber)';badgeEl.style.borderColor='var(--amber)';
   }
 
-  // v3.4.29: Zustand einmal je Sekunde. 'gemeldet' ist das LIVE von der Kamera
-  // Gemeldete, 'app' das, womit die Formel rechnet - im Feldfall A20s genau die
-  // Stelle, an der beides auseinanderlaufen koennte.
+  // v3.4.29: Zustand einmal je Sekunde. 'app' ist das, womit die Formel rechnet,
+  // 'gemeldet' das, was getSettings() nennt - in Chrome der letzte Stellbefehl,
+  // kein Live-Wert (s. readReportedExposure). Beide koennen also uebereinstimmen und
+  // trotzdem falsch sein; was die Kamera wirklich tut, zeigt nur 'bild'.
   if(diagTickDue){
     diagTickDue=false;
     let tr=null;try{tr=activeStream?.getVideoTracks()[0]||null;}catch(e){}
@@ -3293,9 +3375,13 @@ function getPPFDZone(v){
   return{label:'Sehr hoch',color:'#f87171'};
 }
 
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&isMeasuring){stopCamera();showError('Messung pausiert (Tab im Hintergrund)');}});
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden) return;
+  if(isMeasuring){stopCamera();showError('Messung pausiert (Tab im Hintergrund)');}
+  else if(abortStart) abortStart(); // v3.4.31, s. startCamera
+});
 window.addEventListener('beforeunload',()=>{if(isMeasuring) stopCamera();});
-document.getElementById('deviceInfo').textContent='Gerät: '+(navigator.userAgent.includes('iPhone')?'iPhone (Software-Gain erwartet)':navigator.userAgent.includes('Android')?'Android (Hardware-Lock möglich)':'Unbekannt');
+document.getElementById('deviceInfo').textContent='Gerät: '+(navigator.userAgent.includes('iPhone')?'iPhone (vermutlich keine feste Belichtung im Browser – dann nur Platzhalter)':navigator.userAgent.includes('Android')?'Android (feste Belichtung möglich)':'Unbekannt');
 updateCameraToggleLabel();
 updateTrainCount();
 initTrainDevice();
