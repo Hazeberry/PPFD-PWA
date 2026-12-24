@@ -1,6 +1,6 @@
 # Handoff: offene Punkte
 
-Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.4.28**. CI läuft seit PR #27/#28 (`CI.md`).
+Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.4.30**. CI läuft seit PR #27/#28 (`CI.md`).
 
 Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und seit v3.4.28 auch, was davon inzwischen erledigt oder entschieden ist. Was in v3.4.22–28 behoben ist, steht in den PR-Beschreibungen und im README. Zeilennummern beziehen sich auf `index.html` zum Zeitpunkt des Schreibens und verschieben sich mit jeder Änderung – im Zweifel nach dem Funktionsnamen suchen.
 
@@ -23,7 +23,7 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 | 13 | Gemeldete Belichtungszeit wird nicht geprüft (Feldfall A20s) | Messfehler (groß, gerätabhängig) | **offen** – erst Diagnose-Protokoll (16), dann Korrektur |
 | 14 | „Effektive FPS“ misst den Bildschirm, nicht die Kamera | Messkette | **offen** – Umsetzung |
 | 15 | Belichtungs-Tuning wartet feste Zeiten statt auf ein neues Bild | Start-Robustheit | **offen** – Umsetzung, Gerät zur Bestätigung |
-| 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29) – jetzt auf A20s/A17 aufzeichnen |
+| 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29, ergänzt v3.4.30) – jetzt auf A20s/A17 aufzeichnen |
 | 17 | Wert bei „Signal: Zu dunkel“ sieht aus wie eine Messung | Anzeige | **offen** – Umsetzung |
 
 Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS in Großbuchstaben, daraus wurde „ΜMOL“ – gelesen als mmol, Faktor 1000 beim Eintippen der Referenz.
@@ -210,9 +210,18 @@ Laut Nutzer lag das Handy in beiden Fällen an derselben Stelle. Nach mehrmalige
 
 **Korrektur:** Nach jedem Stellbefehl auf ein **neues Kamerabild** warten (Punkt 14), idealerweise auf eines, dessen gemeldete Belichtung zur Anforderung passt; erst dann bewerten. Zeitbudget (`VERIFY_COST_MS`, 8 s, 15-s-Watchdog) und `tests/test_exposure_budget.js` mitziehen.
 
-## 16. Diagnose-Protokoll für Kamera-Verhalten – erledigt (v3.4.29)
+## 16. Diagnose-Protokoll für Kamera-Verhalten – erledigt (v3.4.29, ergänzt v3.4.30)
 
 **Umgesetzt:** Knopf „🩺 Diagnose exportieren“ (JSON-Datei). `diag()` schreibt in einen Ringpuffer (6000 Einträge, nur im Speicher). Kamera-Befehle werden zentral über eine Hülle um `track.applyConstraints` erfasst (`diagInstrumentTrack`), echte Kamerabilder über `requestVideoFrameCallback` (`startDiagFrameCounter`), der Zustand einmal je Sekunde am Ende von `processLoop`. Eintragstypen: `start`, `stellbefehl`, `gemeldet`, `stellfehler`, `helligkeit`, `ergebnis`, `zustand`, `kamerabilder`, `clipStufe`, `rueckfall`, `stop`, `meldung`, `rec`, `aufnahme`. **Rec** (`recToggle`): 3 Momentaufnahmen im Abstand von 30 s (`REC_SHOTS`, `REC_INTERVAL_MS`) mit allen angezeigten Werten und einem Kamerabild 160 × 120 als JPEG-Data-URL (~2–10 kB), Zähler im Knopf. Tests in `tests/test_messablauf.js` – darunter die für das A20s vermutete Kamera: Das Protokoll zeigt dort die Rampe bis 253 ms bei dunklem Bild, den Rückfall und im Zustand den Widerspruch „Kamera meldet 253 ms, Bild hell, App rechnet mit 0,253 s“.
+
+**Ergänzt in v3.4.30** (Lücken, die das Review von v3.4.29 gefunden hat):
+- `helligkeit` enthält jetzt `bildNr`, `bildAlter_ms`, `neueBilderSeitBefehl` und die im selben Moment `gemeldet`e Belichtung; `stellbefehl` und `gemeldet` tragen ebenfalls `bildNr`. Vorher ließ sich „App wertet alte Bilder aus“ nicht von „Kamera ignoriert den Befehl“ trennen.
+- Steht die Kamera länger als 2 s (`DIAG_CAM_STALE_MS`), wird `fpsKamera` `null`, und `bildAlter_ms` wächst. Vorher blieb die letzte Bildrate stehen.
+- Bei vollem Puffer (rund 50 min) weichen zuerst `zustand` und `kamerabilder`; Start, Rampe und Rec bleiben.
+- Die erste Bildrate nach dem Start war um ein Bild zu hoch (5 statt 4/s).
+- Rec nimmt nach 30, 60 und 90 s auf statt sofort.
+
+**So liest man die Rampe:** `neueBilderSeitBefehl` = 0 heißt: Die Helligkeit stammt aus einem Bild von vor dem Befehl (Punkt 15). Der Zähler kann etwa einen Bildschirm-Takt nachlaufen; aussagekräftig ist die 0 daher bei Einträgen, die deutlich nach dem `stellbefehl` liegen (`t` vergleichen) – direkt danach ist sie normal. Ein Wert > 0 bei gleichbleibendem `y` spricht für eine Kamera, die den Befehl ignoriert oder verzögert umsetzt (Punkt 13) – bei 1 bis 2 Bildern ist das noch kein Beleg, weil sie mit der alten Belichtung entstanden sein können. `null` heißt: Der Browser kann keine Kamerabilder zählen.
 
 **Nächster Schritt (Gerät):** Auf dem A20s und dem A17 je eine Sitzung aufzeichnen (mit Rec) und exportieren – am besten eine, in der der Fehler auftritt (Start unter der Lampe endet in `exposure-out-of-range`), und eine normale. Darauf achten: Folgt `gemeldet.exposureTime` im Software-Modus der Helligkeit oder bleibt es stehen? Passt sie zu `fpsKamera`? Was zeigt `helligkeit` während der Rampe?
 
@@ -250,5 +259,5 @@ Laut Nutzer lag das Handy in beiden Fällen an derselben Stelle. Nach mehrmalige
 - **Reine Funktionen** gehören zwischen `/* ===PURE-PIPELINE-BEGIN=== */` und `…-END`, sonst sieht `test_pipeline.js` sie nicht. Neue Funktionen dort in die Export-Liste oben im Test eintragen.
 - **Ablauf prüfen** statt nur Funktionen: `tests/test_messablauf.js` fährt das echte Skript mit simulierter Kamera, Frames und Uhr. Neue Fehler im Zusammenspiel dort als Regressionstest anlegen; gegen den Stand vor dem Fix laufen lassen (`node tests/test_messablauf.js pfad/zu/alter/index.html`), um zu sehen, dass der Test den Fehler wirklich fängt.
 - **Rohwert-Basis:** Alles, was `rawPPFDUncalibrated` verändert (Konstanten, ISO-/Belichtungsfaktoren, Schwarzwert, PAR-Gewichte), entwertet gespeicherte Kalibrierungen und mischt Trainingsdaten. Dann das Modell-Kennzeichen (`ISO_MODEL`, CSV `isoModell`) hochzählen und `tools/auswertung.js` nachziehen.
-- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 381 Tests in v3.4.29). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
+- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 385 Tests in v3.4.30). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
 - **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`).
