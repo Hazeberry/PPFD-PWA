@@ -22,10 +22,10 @@ return { srgbInverseEOTF, buildLinearLUT, Y_R, Y_G, Y_B, LIGHT_PROFILES,
   Q_STAB_FULL, Q_STAB_ZERO, SIGNAL_FULL_LIN, computeUncertainty,
   U_CAL_CALIBRATED, U_CAL_UNCALIBRATED, U_AUTO_CLASS_MIN,
   U_NOISE_FLOOR, U_NOISE_K, U_NOISE_MAX, computeCalib2, CALIB2_MIN_SEP, CALIB2_MIN_SLOPE, CALIB2_MAX_SLOPE,
-  RollingMedian, MEDIAN_WINDOW, Q_GATE_HOLD, calibRangeStatus, CALIB_RANGE_LO, CALIB_RANGE_HI, Q_UNI_GATE_MIN_LIN, SIGNAL_CRIT_LIN, SettleTimer, readLiveExposure, heldReason,
+  RollingMedian, MEDIAN_WINDOW, Q_GATE_HOLD, calibRangeStatus, CALIB_RANGE_LO, CALIB_RANGE_HI, Q_UNI_GATE_MIN_LIN, SIGNAL_CRIT_LIN, SettleTimer, readReportedExposure, heldReason,
   normalizeBlackLevel, isoCalibFactor, affineUncertaintyGain, propagateAffineUncertainty, AFFINE_GAIN_LIMIT, rampReactionObserved, verifyReactionObserved, confirmManualExposure,
   isoCalibFactorLegacy, isoModelShift, ISO_SHIFT_NOTICE,
-  exposureStatus, markUnquantifiable, blackLevelShift, sameBlackLevel, BL_SHIFT_NOTICE };`)();
+  exposureStatus, placeholderReason, TUNE_Y_MIN, TUNE_Y_MAX, markUnquantifiable, blackLevelShift, sameBlackLevel, BL_SHIFT_NOTICE };`)();
 
 const W = 320, H = 240;
 const LUT = P.buildLinearLUT();
@@ -544,13 +544,13 @@ t('README nennt denselben Boden, den der Code rechnet', () => {
   assert.ok(!/±10\s*%\s*kalibriert/.test(readme), 'alte, zu optimistische Angabe wieder da');
 });
 
-console.log('== Software-Fallback: Belichtung gemeldet? (v3.4.21) ==');
+console.log('== Belichtung und ISO gemeldet? (v3.4.21) ==');
 
 const EXPU = 1e-4; // EXP_UNIT: gemeldete exposureTime in 100-us-Einheiten
 const vorher = { exposureTime: 1 / 250, iso: 100 };
 
 t('Gemeldete Werte werden uebernommen und als gemeldet markiert', () => {
-  const r = P.readLiveExposure({ exposureTime: 160, iso: 400 }, vorher, EXPU);
+  const r = P.readReportedExposure({ exposureTime: 160, iso: 400 }, vorher, EXPU);
   assert.ok(Math.abs(r.exposureTime - 0.016) < 1e-12);
   assert.strictEqual(r.iso, 400);
   assert.strictEqual(r.exposureReported, true);
@@ -559,7 +559,7 @@ t('Gemeldete Werte werden uebernommen und als gemeldet markiert', () => {
 
 t('REGRESSION: meldet das Geraet nichts, bleibt der alte Wert - aber NICHT als gemeldet', () => {
   for (const set of [{}, null, undefined, { exposureTime: undefined, iso: undefined }]) {
-    const r = P.readLiveExposure(set, vorher, EXPU);
+    const r = P.readReportedExposure(set, vorher, EXPU);
     assert.strictEqual(r.exposureReported, false, 'Flag bei ' + JSON.stringify(set));
     assert.strictEqual(r.isoReported, false);
     assert.strictEqual(r.exposureTime, vorher.exposureTime);
@@ -569,24 +569,24 @@ t('REGRESSION: meldet das Geraet nichts, bleibt der alte Wert - aber NICHT als g
 
 t('Unplausible Belichtung zaehlt als nicht gemeldet (0, negativ, NaN, Unendlich, >= 2 s, <= 1 us)', () => {
   for (const v of [0, -5, NaN, Infinity, 20001, 0.001]) {
-    const r = P.readLiveExposure({ exposureTime: v, iso: 100 }, vorher, EXPU);
+    const r = P.readReportedExposure({ exposureTime: v, iso: 100 }, vorher, EXPU);
     assert.strictEqual(r.exposureReported, false, 'exposureTime=' + v);
     assert.strictEqual(r.exposureTime, vorher.exposureTime, 'unplausibler Wert uebernommen: ' + v);
   }
 });
 
 t('Belichtung und ISO werden unabhaengig bewertet', () => {
-  const nurIso = P.readLiveExposure({ iso: 800 }, vorher, EXPU);
+  const nurIso = P.readReportedExposure({ iso: 800 }, vorher, EXPU);
   assert.strictEqual(nurIso.exposureReported, false); assert.strictEqual(nurIso.isoReported, true); assert.strictEqual(nurIso.iso, 800);
-  const nurExp = P.readLiveExposure({ exposureTime: 40 }, vorher, EXPU);
+  const nurExp = P.readReportedExposure({ exposureTime: 40 }, vorher, EXPU);
   assert.strictEqual(nurExp.exposureReported, true); assert.strictEqual(nurExp.isoReported, false); assert.strictEqual(nurExp.iso, 100);
 });
 
 t('Schwankt die Meldung, folgt das Flag der letzten Abfrage', () => {
   let st = { ...vorher };
-  const a = P.readLiveExposure({ exposureTime: 100, iso: 200 }, st, EXPU); st = { ...st, ...a };
+  const a = P.readReportedExposure({ exposureTime: 100, iso: 200 }, st, EXPU); st = { ...st, ...a };
   assert.strictEqual(a.exposureReported, true);
-  const b = P.readLiveExposure({}, st, EXPU); st = { ...st, ...b };
+  const b = P.readReportedExposure({}, st, EXPU); st = { ...st, ...b };
   assert.strictEqual(b.exposureReported, false, 'Flag blieb nach ausbleibender Meldung auf true');
   assert.ok(Math.abs(st.exposureTime - 0.01) < 1e-12, 'letzter bekannter Wert geht verloren');
 });
@@ -624,12 +624,14 @@ t('Verdrahtung: Abzeichen wird gesetzt, Zahl abgedunkelt und danach wieder norma
     'Halte-Anzeige steht vor dem Zustands-Zweig und wird ueberschrieben');
 });
 
-t('Verdrahtung: Software-Poll nutzt readLiveExposure und den schnelleren Takt', () => {
-  assert.ok(/Object\.assign\(hardwareSettings,readLiveExposure\(swSet,hardwareSettings,EXP_UNIT\)\)/.test(html),
-    'Poll schreibt nicht ueber readLiveExposure');
-  assert.ok(/\(frameCount-lastSwPollFrame\)>=SW_POLL_INTERVAL/.test(html), 'Poll laeuft nicht mit SW_POLL_INTERVAL');
-  const n = Number(html.match(/const SW_POLL_INTERVAL=(\d+)/)[1]);
-  assert.ok(n >= 5 && n <= 30, 'SW_POLL_INTERVAL=' + n + ' (bei 60 fps ~' + (n / 60 * 1000).toFixed(0) + ' ms)');
+t('Verdrahtung: getSettings() wird nicht mehr laufend als Live-Belichtung in die Formel uebernommen (v3.4.31)', () => {
+  // In Chrome ist getSettings() ein Echo des letzten Stellbefehls. Bis v3.4.30
+  // rechnete der Auto-Modus damit und der Drift-Check verglich das Echo mit sich selbst.
+  const i = html.indexOf('function processLoop(');
+  const f = html.slice(i, html.indexOf('function getPPFDZone', i)).replace(/\/\/.*$/gm, '');   // ohne Kommentare
+  assert.ok(i > 0 && f.length > 1000, 'processLoop nicht gefunden');
+  assert.ok(!/hardwareSettings\.exposureTime\s*=[^=]/.test(f) && !/Object\.assign\(hardwareSettings/.test(f), 'processLoop schreibt die Formel-Belichtung');
+  assert.ok(!/getSettings\(\)/.test(f), 'processLoop fragt getSettings() ab');
   assert.ok(/exposureReported:false,isoReported:false/.test(html), 'Startzustand ist nicht "nicht gemeldet"');
   assert.ok(/\+\(fehlt&&!expStat\.placeholder\?' · '\+fehlt\+' nicht gemeldet':''\)/.test(html), 'Hinweis erscheint nicht in der Unsicherheitszeile');
 });
@@ -649,15 +651,15 @@ t('reset() loescht den Schaetzzustand vollstaendig', () => {
 
 t('reset() laesst q/r in Ruhe (Aufrufer setzt sie je Betriebsart)', () => {
   const k = new P.AdaptivePPFDKalmanFilter();
-  k.r = 8.0; k.q = 0.05;              // wie in revertToAutoExposure()
+  k.r = 8.0; k.q = 0.05;              // r wie in beginMeasurementChain() fuer den Auto-Modus
   k.reset();
   assert.strictEqual(k.r, 8.0, 'r wurde ueberschrieben - Software-Gain-Tuning verloren');
   assert.strictEqual(k.q, 0.05, 'q wurde ueberschrieben');
 });
 
 t('REGRESSION: ohne reset() startet die Anzeige beim alten Wert', () => {
-  // Der Fall aus revertToAutoExposure(): eingeschwungen auf 600, danach
-  // liefert der Software-Gain-Pfad 200.
+  // Eine neue Messkette (s. beginMeasurementChain()): eingeschwungen auf 600,
+  // danach liefert sie 200.
   const alt = new P.AdaptivePPFDKalmanFilter();
   for (let i = 0; i < 400; i++) alt.update(600);
   alt.r = 8.0;
@@ -692,15 +694,15 @@ t('REGRESSION: stehengebliebener temporalStats-Puffer kippt Q auf 0', () => {
   // einen temporalCV, der nichts mit echter Instabilitaet zu tun hat - und
   // seit dem Q-Gate (v3.4.3) die Anzeige zusaetzlich anhaelt.
   const ts = new P.TemporalStats(30);
-  for (let i = 0; i < 25; i++) ts.push(0.02);   // vor dem Revert: dunkel/manuell
-  for (let i = 0; i < 5; i++) ts.push(0.15);    // danach: Auto hellt auf
+  for (let i = 0; i < 25; i++) ts.push(0.02);   // alte Kette: dunkel
+  for (let i = 0; i < 5; i++) ts.push(0.15);    // neue Kette: heller
   const cvGemischt = ts.cv();
   assert.ok(cvGemischt > 0.5, 'gemischter Puffer sollte hohen CV zeigen, war ' + cvGemischt);
   const qGemischt = P.computeQuality({ clipRatio: 0, uniformityCV: 0.03, yMeanLin: 0.15, temporalCV: cvGemischt });
   assert.ok(qGemischt.q < P.Q_GATE_HOLD, 'Q-Gate wuerde halten, q=' + qGemischt.q.toFixed(3));
   assert.strictEqual(qGemischt.weakest, 'stability');
 
-  ts.reset();                                    // das macht revertToAutoExposure() jetzt
+  ts.reset();                                    // das macht beginMeasurementChain()
   for (let i = 0; i < 10; i++) ts.push(0.15);
   const qSauber = P.computeQuality({ clipRatio: 0, uniformityCV: 0.03, yMeanLin: 0.15, temporalCV: ts.cv() });
   assert.ok(qSauber.q >= P.Q_GATE_HOLD, 'nach reset muss das Gate wieder oeffnen, q=' + qSauber.q.toFixed(3));
@@ -1234,7 +1236,7 @@ t('Integration: Anzeige-Pipeline nutzt kanalweisen Schwarzwert und Fortpflanzung
   assert.ok(/propagateAffineUncertainty\(lastUncertainty,currentRawPPFDUncalibrated,customCalibFactor,calibOffset\)/.test(html), 'Fortpflanzung nicht verdrahtet');
   assert.ok(/1284\*isoCalibFactor\(iso\)/.test(html), 'stetiger ISO-Faktor nicht verdrahtet');
   assert.ok(/const expStat=exposureStatus\(hardwareSettings\);/.test(html), 'isoReported wird nicht ausgewertet (exposureStatus nicht verdrahtet)');
-  assert.deepStrictEqual(P.exposureStatus({ constraintsApplied: false, exposureReported: true, isoReported: false }).missing, ['ISO']);
+  assert.deepStrictEqual(P.exposureStatus({ constraintsApplied: true, exposureReported: true, isoReported: false }).missing, ['ISO']);
 });
 
 console.log('== v3.4.22: Nachweis manuelle Belichtung, Initialisierungsreihenfolge, Kalibrier-Gates ==');
@@ -1382,13 +1384,13 @@ t('Hinweis gilt auch im Manuell-Modus (kein pauschaler Ausschluss ueber constrai
 t('Manuell-Pfad setzt die Meldungs-Flags und schaetzt mit dem ANGEFORDERTEN Wert', () => {
   const i = html.indexOf('async function applyHardwareConstraints'), j = html.indexOf('function loadCalibFactor', i);
   const f = html.slice(i, j);
-  assert.ok(/Object\.assign\(result,readLiveExposure\(ns,reqEstimate,EXP_UNIT\)\)/.test(f), 'Flags im Manuell-Pfad nicht gesetzt');
+  assert.ok(/Object\.assign\(result,readReportedExposure\(ns,reqEstimate,EXP_UNIT\)\)/.test(f), 'Flags im Manuell-Pfad nicht gesetzt');
   assert.ok(/exposureTime:Number\.isFinite\(constraints\.exposureTime\)\?constraints\.exposureTime\*EXP_UNIT/.test(f), 'Schaetzung nicht aus dem angeforderten Wert');
   assert.ok(!/!ns\.exposureMode\s*\|\|/.test(f), 'trivialer Beleg "!ns.exposureMode" noch da');
   assert.ok(/confirmManualExposure\(\{/.test(f));
 });
-t('readLiveExposure mit Anforderungs-Schaetzung: keine Meldung -> angeforderter Wert, Flags false', () => {
-  const r = P.readLiveExposure({}, { exposureTime: 40e-4, iso: 100 }, 1e-4);
+t('readReportedExposure mit Anforderungs-Schaetzung: keine Meldung -> angeforderter Wert, Flags false', () => {
+  const r = P.readReportedExposure({}, { exposureTime: 40e-4, iso: 100 }, 1e-4);
   approx(r.exposureTime, 40e-4, 1e-12); assert.strictEqual(r.iso, 100);
   assert.strictEqual(r.exposureReported, false); assert.strictEqual(r.isoReported, false);
 });
@@ -1422,18 +1424,29 @@ t('Kalibrierpunkt speichert ISO und Belichtungszeit; Datenpunkt die Rohwert-Basi
   assert.ok(/isoModell:ISO_MODEL,/.test(html) && /'calibIsoModell','calibSchwarzwertFaktor','isoModell'/.test(html), 'isoModell fehlt in Snapshot oder CSV');
 });
 
-console.log('== v3.4.27: Platzhalter-Wert (Auto-Belichtung ohne gemeldete Belichtung/ISO) ==');
-t('exposureStatus: alles gemeldet -> kein Hinweis, kein Platzhalter (beide Modi)', () => {
-  for (const ca of [true, false]) {
-    const s = P.exposureStatus({ constraintsApplied: ca, exposureReported: true, isoReported: true });
-    assert.deepStrictEqual(s.missing, []); assert.strictEqual(s.placeholder, false);
-  }
+console.log('== v3.4.27/31: Platzhalter-Wert (Auto-Belichtung) ==');
+t('exposureStatus: Manuell-Modus, alles gemeldet -> kein Hinweis, kein Platzhalter', () => {
+  const s = P.exposureStatus({ constraintsApplied: true, exposureReported: true, isoReported: true });
+  assert.deepStrictEqual(s.missing, []); assert.strictEqual(s.placeholder, false);
   assert.deepStrictEqual(P.exposureStatus(null), { missing: [], placeholder: false }, 'ohne Kamera nichts behaupten');
 });
-t('exposureStatus: Auto-Belichtung ohne Meldung ist ein Platzhalter (auch wenn nur EINE Groesse fehlt)', () => {
-  assert.strictEqual(P.exposureStatus({ constraintsApplied: false, exposureReported: false, isoReported: false }).placeholder, true);
-  assert.strictEqual(P.exposureStatus({ constraintsApplied: false, exposureReported: true, isoReported: false }).placeholder, true, 'ISO kann unbemerkt nachregeln');
-  assert.strictEqual(P.exposureStatus({ constraintsApplied: false, exposureReported: false, isoReported: true }).placeholder, true);
+t('REGRESSION v3.4.31: Auto-Belichtung ist IMMER ein Platzhalter - auch wenn Belichtung und ISO "gemeldet" sind', () => {
+  for (const exposureReported of [true, false]) for (const isoReported of [true, false]) {
+    assert.strictEqual(P.exposureStatus({ constraintsApplied: false, exposureReported, isoReported }).placeholder, true,
+      'gemeldet: Belichtung=' + exposureReported + ', ISO=' + isoReported);
+  }
+});
+t('placeholderReason: nennt den Grund und was hilft', () => {
+  const ohne = P.placeholderReason({ manualAvailable: false, fallbackMode: 'no-manual-control' }, 0);
+  assert.ok(/keine feste Belichtung/.test(ohne) && !/Versuch|neu starten/.test(ohne), 'Neustart hilft hier nicht: ' + ohne);
+  const dunkel = { manualAvailable: true, fallbackMode: 'exposure-out-of-range', exposureTuneY: P.TUNE_Y_MIN - 1 };
+  assert.ok(/zu dunkel.*neuer Versuch/.test(P.placeholderReason(dunkel, 1)), P.placeholderReason(dunkel, 1));
+  assert.ok(/zu dunkel.*im Licht neu starten/.test(P.placeholderReason(dunkel, 0)), P.placeholderReason(dunkel, 0));
+  assert.ok(/zu hell/.test(P.placeholderReason({ ...dunkel, exposureTuneY: P.TUNE_Y_MAX + 1 }, 1)));
+  for (const hs of [{ manualAvailable: true, fallbackMode: 'exposure-mode-unconfirmed', exposureTuneY: 3 }, { manualAvailable: true, fallbackMode: 'software-lock' }]) {
+    assert.ok(!/dunkel|hell/.test(P.placeholderReason(hs, 1)), 'behauptet einen Grund, der nicht vorliegt: ' + P.placeholderReason(hs, 1));
+  }
+  assert.ok(P.placeholderReason(null, 0).length > 0, 'ohne Kamera kein Absturz');
 });
 t('exposureStatus: Hinweis nennt, WAS fehlt', () => {
   assert.deepStrictEqual(P.exposureStatus({ constraintsApplied: true, exposureReported: true, isoReported: false }).missing, ['ISO']);
@@ -1512,7 +1525,8 @@ t('Verdrahtung: gesetzt wird erst, wenn das Median-Fenster nur akzeptierte Frame
   assert.ok(/acceptedStreak=holdKalman\?0:acceptedStreak\+1;/.test(html));
   assert.ok(/const seedPending=!kalman\.seeded&&acceptedStreak<MEDIAN_WINDOW;/.test(html));
   assert.ok(/\(holdKalman\|\|seedPending\)\?kalman\.x:kalman\.update\(/.test(html));
-  assert.ok((html.match(/ppfdMedian\.reset\(\);acceptedStreak=0;/g) || []).length >= 2, 'Zaehler wird nicht mit dem Median zurueckgesetzt');
+  // Seit v3.4.31 eine Stelle fuer Kamerastart und Neuversuch (beginMeasurementChain, s. test_calib_storage.js).
+  assert.ok(/ppfdMedian\.reset\(\);acceptedStreak=0;/.test(html), 'Zaehler wird nicht mit dem Median zurueckgesetzt');
 });
 t('Verdrahtung: vor dem ersten gueltigen Wert keine Zahl (gehaltene 0.0 ohne Messung)', () => {
   assert.ok(/const hasValue=kalman\.seeded;/.test(html));
@@ -1549,8 +1563,14 @@ t('Verdrahtung: kalibriert wird auf den Fenster-Median, nicht auf den Einzelfram
   assert.ok(/sp>CALIB_RAW_MAX_SPREAD/.test(chk), 'Spannen-Pruefung fehlt');
   assert.ok(!/raw:currentRawPPFDUncalibrated/.test(body), 'Kalibrierpunkt nimmt weiter den Einzelframe');
   assert.ok(/if\(holdKalman\) calibRawMedian\.reset\(\); else calibRawMedian\.push\(currentRawPPFDUncalibrated\);/.test(html));
-  const resets = (html.match(/calibRawMedian\.reset\(\)/g) || []).length;
-  assert.ok(resets >= 10, 'Fenster wird nur an ' + resets + ' Stellen verworfen - ein Basiswechsel fehlt');
+  // Jede Stelle, an der sich die Rohwert-Basis aendert, muss das Fenster verwerfen.
+  for (const anfang of ['async function measureBlackLevel(', 'function resetBlackLevel(', 'function beginMeasurementChain(', 'function stopCamera(',
+    'async function stepDownExposureManual(', "document.getElementById('gainSlider').addEventListener(", "document.getElementById('lightSourceSelect').addEventListener("]) {
+    const a = html.indexOf(anfang);
+    assert.ok(a > 0, anfang + ' nicht gefunden');
+    assert.ok(/calibRawMedian\.reset\(\);/.test(html.slice(a, html.indexOf('\n}', a))), anfang + ' verwirft das Fenster nicht');
+  }
+  assert.ok(/lightResult\.factor!==currentFactor\) calibRawMedian\.reset\(\);/.test(html), 'Auto-Erkennung wechselt das Profil, ohne das Fenster zu verwerfen');
 });
 
 console.log('== v3.4.28: Schwarzwert als Teil der Rohwert-Basis ==');

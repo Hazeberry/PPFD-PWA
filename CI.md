@@ -6,7 +6,7 @@ Die Fake-Kamera stammt aus Chromium. Sie läuft ausschließlich im Testbrowser u
 
 ## 1. Node-Tests
 
-Alle Harnesses laufen ohne Browser. `test_properties.js` und `test_model.js` brauchen `fast-check` (`npm install`), die übrigen sechs keine Abhängigkeit (`npm run test:nodeps`). Im Stand von v3.4.30: 8 Suites, 385 Tests.
+Alle Harnesses laufen ohne Browser. `test_properties.js` und `test_model.js` brauchen `fast-check` (`npm install`), die übrigen sechs keine Abhängigkeit (`npm run test:nodeps`). Im Stand von v3.4.31: 8 Suites, 411 Tests.
 
 ## 2. Browserlauf in Chromium
 
@@ -57,9 +57,9 @@ Beobachtet in lokalen Läufen (Chromium mit Playwright 1.63.0):
 
 Daraus folgt: Die App startet im Hardware-Modus **Manuell** und zeigt „· ISO nicht gemeldet“ (nur Hinweis, kein Platzhalter). Start bis zum ersten Messwert dauerte lokal rund 7 s (Belichtungs-Tuning plus 300 Frames Einschwingen). Entsprechend großzügig warten, z. B. 40 s Zeitlimit.
 
-### Platzhalter-Zustand (Gerät ohne Belichtungs-/ISO-Meldung)
+### Platzhalter-Zustand (Gerät ohne feste Belichtung)
 
-Den Fall „Kamera meldet nichts“ erzeugt man, indem man vor dem Laden der Seite die Kamera-Schnittstelle kürzt:
+Den Fall „Kamera lässt keine feste Belichtung zu“ erzeugt man, indem man vor dem Laden der Seite die Kamera-Schnittstelle kürzt:
 
 ```js
 await context.addInitScript(() => {
@@ -74,6 +74,26 @@ await context.addInitScript(() => {
 
 Erwartet: Hardware-Modus „Software (no-manual-control)“, Abzeichen „Nur Platzhalter – keine Messung“, in der Unsicherheitszeile „Keine Messung: …“, Kalibrieren abgelehnt (Meldung im Toast, kein Eintrag `ppfd_calib…` in `localStorage`).
 
+### Start im Dunkeln (abgedeckte Linse, seit v3.4.31)
+
+Die App liest ihre Bilder über `drawImage`. Schwärzt man dort das Ziel, solange ein Schalter gesetzt ist, verhält sich die Seite wie bei abgedeckter Linse, während Kamera und Stellbefehle echt bleiben:
+
+```js
+await context.addInitScript(() => {
+  window.testDark = true;
+  const original = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+    if (!window.testDark) return original.apply(this, args);
+    this.fillStyle = '#000';
+    this.fillRect(0, 0, this.canvas.width, this.canvas.height);
+  };
+});
+```
+
+Erwartet: Start endet in „Software (exposure-out-of-range)“ mit Platzhalter, Grund „Bild zu dunkel“ und gesperrtem Kalibrieren. Nach `window.testDark = false` stellt sich die Belichtung von selbst neu ein („Manuell“, Debug-Zeile endet auf „· Neuversuch 1“). Wieder dunkel: Hinweis „Bild ist ganz schwarz“, Anzeige 0.0, Modus bleibt „Manuell“. Nach dem Stopp steht „–––“ nicht abgedunkelt.
+
+Meldungen laufen in der App durch eine Warteschlange (je rund 4 s). Auf eine Meldung deshalb warten, statt `#errorToast` sofort nach dem Klick zu lesen.
+
 ### Was `tests/test_browser.js` prüft
 
 Jeweils nach dem Einschwingen:
@@ -83,6 +103,7 @@ Jeweils nach dem Einschwingen:
 3. **Hardware-Modus** und **Debug-Zeile** (`#debugExpVal`) entsprechen der Test-Kamera.
 4. **Service Worker** registriert, Cache `ppfd-v<Version>` vorhanden und gleich der Version im Titel.
 5. **Platzhalter-Lauf** wie oben.
+6. **Start im Dunkeln** wie oben.
 
 Nützliche Elemente: `#ppfdVal`, `#zoneBadge`, `#uncertaintyVal`, `#calibRangeVal`, `#hardwareVal`, `#debugExpVal`, `#errorToast`, Start über `#startBtn`.
 
@@ -101,7 +122,7 @@ npm run test:browser
 
 Die verbindliche Workflow-Datei ist `.github/workflows/test.yml`. Beide Jobs verwenden Node.js 22, `actions/checkout@v7` und `actions/setup-node@v7`, npm-Caching. Der Node-Job hat zehn Minuten Zeitlimit, der Browser-Job wegen der optionalen Wiederholungen 45 Minuten. Neue Läufe brechen ältere Läufe desselben PRs ab. Manuelle Läufe haben eine eigene Concurrency-Gruppe und brechen PR-Läufe nicht ab.
 
-Der Browser-Test startet einen lokalen HTTP-Server und zwei getrennte Browser-Kontexte. Bei einem Fehler endet er mit einem Fehlercode und speichert Diagnose-Dateien. Browser und Server werden anschließend geschlossen. Die ersten zehn numerischen Anzeigewerte werden erfasst; der erste muss innerhalb von 20 % ihres Medians liegen. Das prüft den Anzeigeanlauf, nicht die Messgenauigkeit.
+Der Browser-Test startet einen lokalen HTTP-Server und führt drei Szenarien nacheinander in getrennten Browsern aus. Bei einem Fehler endet er mit einem Fehlercode und speichert Diagnose-Dateien. Browser und Server werden anschließend geschlossen. Die ersten zehn numerischen Anzeigewerte werden erfasst; der erste muss innerhalb von 20 % ihres Medians liegen. Das prüft den Anzeigeanlauf, nicht die Messgenauigkeit.
 
 ## 4. Prüfnachweis und Grenzen
 
@@ -131,4 +152,4 @@ Traces werden während des Tests aufgezeichnet, bei Erfolg verworfen. Einen heru
 
 Die ±20-%-Prüfung des Anzeigeanlaufs bleibt unverändert. Wiederholungen prüfen ihre Zuverlässigkeit mit dem bewegten Testbild; sie belegen keine physikalische Messgenauigkeit. Branch-Schutz bleibt unverändert.
 
-Validierung dieser Erweiterung: [GitHub-Lauf 43693076500](https://github.com/Hazeberry/PPFD-PWA/actions/runs/43693076500) hat zehn Durchläufe je Kamera-Szenario bestanden (20/20). Ein vorher absichtlich ausgelöster Fehler bestätigte Exit-Code 1, die Fortsetzung des zweiten Szenarios sowie Screenshot- und Trace-Erzeugung. Das ist ein erster Stabilitätsnachweis, keine Garantie gegen spätere Ausreißer.
+Validierung dieser Erweiterung: [GitHub-Lauf 43693076500](https://github.com/Hazeberry/PPFD-PWA/actions/runs/43693076500) hat zehn Durchläufe je Kamera-Szenario bestanden (20/20). Ein vorher absichtlich ausgelöster Fehler bestätigte Exit-Code 1, die Fortsetzung des zweiten Szenarios (damals gab es zwei) sowie Screenshot- und Trace-Erzeugung. Das ist ein erster Stabilitätsnachweis, keine Garantie gegen spätere Ausreißer.

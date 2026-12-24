@@ -22,8 +22,51 @@ const server = http.createServer(async (req, res) => {
   } catch { res.writeHead(404).end(); }
 });
 
-async function scenario(browser, url, placeholder, directory) {
-  const name = placeholder ? 'missing exposure metadata' : 'Chromium fake camera';
+const names = { camera: 'Chromium fake camera', placeholder: 'missing exposure metadata', dark: 'start in the dark' };
+const checked = { camera: 'initial values', placeholder: 'calibration blocked', dark: 'retry in the light, covered lens, stop' };
+
+async function calibrationIsBlocked(page) {
+  await page.locator('button[onclick="openCalibModal()"]').click();
+  await page.locator('#refPPFD').fill('100');
+  await page.locator('button[onclick="applyCalibration()"]').click();
+  // Toasts are queued: an earlier one stays up for four seconds.
+  await page.waitForFunction(() => /nur ein Platzhalter/.test(document.querySelector('#errorToast').textContent));
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('ppfd_calib'))), []);
+}
+
+// Start with a covered lens: the ramp fails, the camera falls back to auto
+// exposure (placeholder only). As soon as there is light the app retries on its
+// own. A covered lens during the measurement must not leave manual mode.
+async function darkStart(page) {
+  const text = id => page.locator(id).textContent();
+  const modeIs = mode => page.waitForFunction(m => document.querySelector('#hardwareVal').textContent === m, mode);
+  const blackHint = () => page.waitForFunction(() => /ganz schwarz/.test(document.querySelector('#errorToast').textContent));
+  await modeIs('Software (exposure-out-of-range)');
+  await page.waitForFunction(() => /Platzhalter/.test(document.querySelector('#zoneBadge').textContent));
+  assert.match(await text('#uncertaintyVal'), /Keine Messung: .*Bild zu dunkel.*neuer Versuch, sobald das Licht passt/);
+  await blackHint();
+  await calibrationIsBlocked(page);
+  await page.locator('button[onclick="closeCalibModal()"]').click();
+
+  await page.evaluate(() => { window.testDark = false; });
+  await modeIs('Manuell');
+  assert.match(await text('#debugExpVal'), /Neuversuch 1$/);
+  await page.waitForFunction(() => Number(document.querySelector('#ppfdVal').textContent) > 0
+    && !/Platzhalter/.test(document.querySelector('#zoneBadge').textContent));
+  assert.doesNotMatch(await text('#uncertaintyVal'), /Keine Messung/);
+
+  await page.evaluate(() => { window.testDark = true; });
+  await blackHint();
+  await page.waitForFunction(() => document.querySelector('#ppfdVal').textContent === '0.0');
+  assert.equal(await text('#hardwareVal'), 'Manuell');
+
+  await page.locator('#stopBtn').click();
+  assert.equal(await text('#ppfdVal'), '–––');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#ppfdVal')).opacity === '1');
+}
+
+async function scenario(browser, url, kind, directory) {
+  const name = names[kind];
   const context = await browser.newContext({ viewport: { width: 412, height: 915 }, permissions: ['camera'] });
   const errors = [];
   const messages = [];
@@ -36,7 +79,7 @@ async function scenario(browser, url, placeholder, directory) {
     if (msg.type() === 'error') errors.push(msg.text());
   });
   try {
-    if (placeholder) await context.addInitScript(() => {
+    if (kind === 'placeholder') await context.addInitScript(() => {
       const strip = value => {
         const copy = { ...value };
         for (const key of ['exposureMode', 'exposureTime', 'iso', 'whiteBalanceMode', 'colorTemperature', 'exposureCompensation']) delete copy[key];
@@ -46,6 +89,16 @@ async function scenario(browser, url, placeholder, directory) {
         const original = MediaStreamTrack.prototype[method];
         MediaStreamTrack.prototype[method] = function () { return strip(original.call(this)); };
       }
+    });
+    // window.testDark = covered lens: the app reads its frames through drawImage.
+    if (kind === 'dark') await context.addInitScript(() => {
+      window.testDark = true;
+      const original = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+        if (!window.testDark) return original.apply(this, args);
+        this.fillStyle = '#000';
+        this.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      };
     });
     await page.goto(url);
     // Observe each rendered numeric value, including repeated equal values.
@@ -57,17 +110,14 @@ async function scenario(browser, url, placeholder, directory) {
       }).observe(document.querySelector('#ppfdVal'), { childList: true, characterData: true, subtree: true });
     });
     await page.locator('#startBtn').click();
-    await page.waitForFunction(() => window.testValues.length >= 10);
+    if (kind !== 'dark') await page.waitForFunction(() => window.testValues.length >= 10);
     const mode = await page.locator('#hardwareVal').textContent();
-    if (placeholder) {
+    if (kind === 'dark') await darkStart(page);
+    else if (kind === 'placeholder') {
       assert.equal(mode, 'Software (no-manual-control)');
       assert.match(await page.locator('#zoneBadge').textContent(), /Nur Platzhalter – keine Messung/);
       assert.match(await page.locator('#uncertaintyVal').textContent(), /Keine Messung:/);
-      await page.locator('button[onclick="openCalibModal()"]').click();
-      await page.locator('#refPPFD').fill('100');
-      await page.locator('button[onclick="applyCalibration()"]').click();
-      assert.match(await page.locator('#errorToast').textContent(), /Platzhalter/);
-      assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('ppfd_calib'))), []);
+      await calibrationIsBlocked(page);
     } else {
       assert.equal(mode, 'Manuell');
       assert.match(await page.locator('#debugExpVal').textContent(), /min=10 max=100/);
@@ -85,7 +135,7 @@ async function scenario(browser, url, placeholder, directory) {
     });
     assert.deepEqual(errors, [], `${name}: browser errors`);
     await context.tracing.stop(); // Successful traces are discarded.
-    console.log(`PASS: ${name} (display, mode, service worker${placeholder ? ', calibration blocked' : ', initial values'})`);
+    console.log(`PASS: ${name} (display, mode, service worker, ${checked[kind]})`);
   } catch (error) {
     await saveFailure({ directory, page, context, error, messages }).catch(failure => console.error('Could not save diagnostics:', failure));
     throw error;
@@ -101,8 +151,9 @@ async function scenario(browser, url, placeholder, directory) {
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
     const url = `http://127.0.0.1:${server.address().port}`;
     const tasks = Array.from({ length: repeats }, (_, i) => [
-      { name: `run-${i + 1}-camera`, placeholder: false },
-      { name: `run-${i + 1}-placeholder`, placeholder: true },
+      { name: `run-${i + 1}-camera`, kind: 'camera' },
+      { name: `run-${i + 1}-placeholder`, kind: 'placeholder' },
+      { name: `run-${i + 1}-dark`, kind: 'dark' },
     ]).flat();
     const results = await runBatch(tasks, async task => {
       // Each scenario gets a fresh process and context, even after a failure.
@@ -110,7 +161,7 @@ async function scenario(browser, url, placeholder, directory) {
         ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
         args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
       });
-      try { await scenario(browser, url, task.placeholder, path.join(output, task.name)); }
+      try { await scenario(browser, url, task.kind, path.join(output, task.name)); }
       finally { await browser.close(); }
     });
     const failed = results.filter(result => result.status === 'failed').length;
