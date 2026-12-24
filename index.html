@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.4.31</title>
+<title>PPFD Meter Pro v3.4.32</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,7 +96,7 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.4.31</span>
+  <span class="app-title">PPFD Meter Pro v3.4.32</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
@@ -202,7 +202,7 @@
   </div>
 
   <div class="calib-note">
-    v3.4.31 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.4.32 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
     Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
     Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab gemeldetem Wert · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
@@ -233,6 +233,7 @@
     Kalibrierpunkte einzeln löschbar · Schwarzwert gehört zur Kalibrierung (Hinweis bei Änderung) · Trainingspunkte als Median · Export: ISO gesteuert · Einheit „µmol“ nicht mehr als „ΜMOL“<br>
     Diagnose-Protokoll: Kamera-Befehle, gemeldete Einstellungen, Bildhelligkeit und echte Kamera-Bildrate zum Exportieren · Rec: 3 Momentaufnahmen mit Kamerabild (nach 30, 60 und 90 s)<br>
     Auto-Belichtung ist nie eine Messung (immer Platzhalter) · Abgedeckte Linse: Manuell-Modus bleibt, Anzeige 0 · Belichtung stellt sich bis zu 3× selbst neu ein, sobald Licht da ist · Auswertung ohne Auto-Punkte<br>
+    Flacker-Warnung nur noch bei echten Streifen, in beiden Bildrichtungen<br>
     <span id="deviceInfo">Gerät: wird erkannt...</span>
   </div>
 </main>
@@ -355,6 +356,7 @@ function analyzeFrame(data,width,height,pixelStep,lut,blackLevelLin){
   let sumR_gamma=0,sumG_gamma=0,sumB_gamma=0,sumY_gamma=0;
   let clippingPixels=0,sampledPixels=0;
   const rowSums_lin=new Float64Array(height);
+  const colSums_lin=new Float64Array(Math.ceil(width/4)),colCounts=new Uint32Array(colSums_lin.length); // Spalten zu je 4 Pixeln
   const zoneSums=new Float64Array(9);
   const zoneCounts=new Uint32Array(9);
   const len=data.length;
@@ -370,7 +372,7 @@ function analyzeFrame(data,width,height,pixelStep,lut,blackLevelLin){
     sumY_gamma+=0.299*rg+0.587*gg+0.114*bg;
     const px=i>>2;
     const row=(px/width)|0;
-    if(pixelStep===4) rowSums_lin[row]+=yLin;
+    if(pixelStep===4){rowSums_lin[row]+=yLin;const c=(px%width)>>2;colSums_lin[c]+=yLin;colCounts[c]++;}
     const zx=(3*(px%width)/width)|0,zy=(3*row/height)|0;
     const z=zy*3+zx;
     zoneSums[z]+=yLin;zoneCounts[z]++;
@@ -382,6 +384,7 @@ function analyzeFrame(data,width,height,pixelStep,lut,blackLevelLin){
   const yMean_gamma=sumY_gamma/sampledPixels;
   const rowAverages=new Float64Array(height);
   if(pixelStep===4){const samplesPerRow=width/pixelStep;for(let r=0;r<height;r++) rowAverages[r]=rowSums_lin[r]/samplesPerRow;}else{rowAverages.fill(yMean_lin);}
+  const colAverages=colSums_lin.map((v,c)=>colCounts[c]>0?v/colCounts[c]:yMean_lin);
   const zoneMeans=new Float64Array(9);
   let zSum=0;
   for(let z=0;z<9;z++){zoneMeans[z]=zoneCounts[z]>0?zoneSums[z]/zoneCounts[z]:0;zSum+=zoneMeans[z];}
@@ -393,7 +396,7 @@ function analyzeFrame(data,width,height,pixelStep,lut,blackLevelLin){
     cv=Math.sqrt(acc/9)/zMean;
   }
   const uniformity={cv:cv,mean:zMean,zoneMeans:zoneMeans};
-  return{avgR_lin,avgG_lin,avgB_lin,yMean_lin,avgR_gamma,avgG_gamma,avgB_gamma,yMean_gamma,clippingPixels,sampledPixels,rowAverages,uniformity};
+  return{avgR_lin,avgG_lin,avgB_lin,yMean_lin,avgR_gamma,avgG_gamma,avgB_gamma,yMean_gamma,clippingPixels,sampledPixels,rowAverages,colAverages,uniformity};
 }
 
 class AdaptivePPFDKalmanFilter {
@@ -477,20 +480,52 @@ class LightSourceDetector {
   unlock(){this.locked=false;this.lastDetection=null;this.detectionCounter=0;}
 }
 
+// Sucht Rolling-Shutter-Streifen: deutliche Wechsel hell/dunkel quer ueber das Bild.
+//
+// v3.4.32 FIX (Protokolle A20s/A17, 24.12.2026): Bis v3.4.31 galt ein Bild als
+// periodisch, wenn das Zeilenprofil seinen Mittelwert zweimal kreuzt. Das tut
+// schon ein Bild, das nur in der Mitte heller ist als am Rand (Randabfall,
+// Lichtfleck hinter Papier) - die Warnung erschien ohne Flackern.
+// Jetzt zaehlen Helligkeitswechsel, die fuer sich genommen ueber der Schwelle
+// liegen: Ein heller Bereich hat zwei (auf, ab), Streifen haben mehr.
+// Grenzen: Weniger als etwa zwei Streifen im Bild sind so nicht sicher zu
+// erkennen, und zwei getrennte Lichtflecke koennen weiter wie Streifen aussehen.
+const FLICKER_MIN_MODULATION=5.0; // Prozent, (hell-dunkel)/(hell+dunkel) je Wechsel
+const FLICKER_MIN_SWINGS=3;
 class SpatialFlickerDetector {
   constructor(vblankFactor=0.95){this.vblankFactor=vblankFactor;}
-  detect(rowAverages,currentFps){
-    const n=rowAverages.length;
-    if(n===0) return{isFlickering:false,modulation:"0.0",freq:"N/A"};
-    const mean=rowAverages.reduce((a,b)=>a+b,0)/n;
-    if(mean===0) return{isFlickering:false,modulation:"0.0",freq:"N/A"};
-    const maxVal=Math.max(...rowAverages),minVal=Math.min(...rowAverages);
-    const modulation=((maxVal-minVal)/(maxVal+minVal))*100;
-    let zeroCrossings=0;
-    for(let i=1;i<n;i++){if((rowAverages[i]-mean)*(rowAverages[i-1]-mean)<0) zeroCrossings++;}
-    const estimatedFreq=zeroCrossings>0?(zeroCrossings/2)*(currentFps/this.vblankFactor):0;
-    const periodic=zeroCrossings>=2;
-    return{isFlickering:modulation>5.0&&periodic,modulation:modulation.toFixed(1),freq:estimatedFreq>0?'~'+Math.round(estimatedFreq)+' Hz':'N/A'};
+  // Modulation (%) jedes Wechsels, der die Schwelle ueberschreitet
+  swings(profile){
+    const mod=(lo,hi)=>lo+hi>0?((hi-lo)/(hi+lo))*100:0;
+    const out=[];
+    let lo=profile[0],hi=profile[0],dir=0;
+    for(const v of profile){
+      if(dir===0){
+        lo=Math.min(lo,v);hi=Math.max(hi,v);
+        if(mod(lo,hi)>FLICKER_MIN_MODULATION) dir=v===hi?1:-1;
+      }else if(dir>0){
+        if(v>hi) hi=v;
+        else if(mod(v,hi)>FLICKER_MIN_MODULATION){out.push(mod(lo,hi));lo=v;dir=-1;}
+      }else{
+        if(v<lo) lo=v;
+        else if(mod(lo,v)>FLICKER_MIN_MODULATION){out.push(mod(lo,hi));hi=v;dir=1;}
+      }
+    }
+    if(dir!==0) out.push(mod(lo,hi));
+    return out;
+  }
+  detect(profile,currentFps){
+    const s=profile.length?this.swings(profile):[];
+    if(s.length<FLICKER_MIN_SWINGS) return{isFlickering:false,modulation:"0.0",freq:"N/A"};
+    const median=s.slice().sort((a,b)=>a-b)[s.length>>1];
+    return{isFlickering:true,modulation:median.toFixed(1),freq:'~'+Math.round((s.length/2)*(currentFps/this.vblankFactor))+' Hz'};
+  }
+  // Der Sensor liest entlang seiner langen Seite aus. Im Querformat liegen die
+  // Streifen waagerecht (Zeilenprofil), im Hochformat senkrecht (Spaltenprofil).
+  // Bis v3.4.31 wurde nur das Zeilenprofil geprueft.
+  detectFrame(frame,currentFps){
+    const rows=this.detect(frame.rowAverages,currentFps);
+    return rows.isFlickering?rows:this.detect(frame.colAverages,currentFps);
   }
 }
 
@@ -3039,7 +3074,6 @@ function processLoop(timestamp){
     return;
   }
 
-  const rowAverages=frame.rowAverages;
 
   const signalStatus=classifySignal(yMean_lin);
   currentSignalLevel=signalStatus.level;
@@ -3162,7 +3196,7 @@ function processLoop(timestamp){
     else if(yMean_gamma<20){fv.textContent='Zu dunkel';fv.style.color='var(--muted)';fe.style.display='none';lastFlickerResult.isFlickering=false;}
     else if(pixelStep!==4){fv.textContent='Pausiert (8×)';fv.style.color='var(--muted)';fe.style.display='none';lastFlickerResult.isFlickering=false;}
     else{
-      lastFlickerResult=flickerDetector.detect(rowAverages,nominalFps);
+      lastFlickerResult=flickerDetector.detectFrame(frame,nominalFps);
       if(lastFlickerResult.isFlickering){fe.style.display='block';fe.textContent=`⚠️ FLICKER: ${lastFlickerResult.modulation}% Modulation (${lastFlickerResult.freq})`;fv.textContent='WARNUNG';fv.style.color='var(--amber)';}
       else{fe.style.display='none';fv.textContent='Stabil';fv.style.color='var(--green)';}
     }
