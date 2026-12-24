@@ -110,13 +110,17 @@ async function scenario(browser, url, kind, directory) {
       }).observe(document.querySelector('#ppfdVal'), { childList: true, characterData: true, subtree: true });
     });
     await page.locator('#startBtn').click();
-    if (kind !== 'dark') await page.waitForFunction(() => window.testValues.length >= 10);
+    if (kind === 'camera') await page.waitForFunction(() => window.testValues.length >= 10);
+    // Placeholder: no number at all since v3.4.33, so wait for the badge instead.
+    if (kind === 'placeholder') await page.waitForFunction(() => /Platzhalter/.test(document.querySelector('#zoneBadge').textContent));
     const mode = await page.locator('#hardwareVal').textContent();
     if (kind === 'dark') await darkStart(page);
     else if (kind === 'placeholder') {
       assert.equal(mode, 'Software (no-manual-control)');
       assert.match(await page.locator('#zoneBadge').textContent(), /Nur Platzhalter – keine Messung/);
       assert.match(await page.locator('#uncertaintyVal').textContent(), /Keine Messung:/);
+      assert.equal(await page.locator('#ppfdVal').textContent(), '–––');
+      assert.deepEqual(await page.evaluate(() => window.testValues), [], 'Placeholder must not show a number');
       await calibrationIsBlocked(page);
     } else {
       assert.equal(mode, 'Manuell');

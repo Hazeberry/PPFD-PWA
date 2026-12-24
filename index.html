@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.4.32</title>
+<title>PPFD Meter Pro v3.4.33</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,7 +96,7 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.4.32</span>
+  <span class="app-title">PPFD Meter Pro v3.4.33</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
@@ -191,8 +191,20 @@
       <input type="number" id="trainRefPPFD" placeholder="z.B. 450" step="1">
     </div>
     <div class="calib-input-group" style="margin-bottom:10px">
+      <label>Diffusor vor der Kamera</label>
+      <select id="trainDiffusor" style="width:100%;background:rgba(0,0,0,0.4);border:1px solid var(--green);color:var(--text);padding:12px;border-radius:12px;font-size:16px">
+        <option value="">– bitte wählen –</option>
+        <option value="kosinus-korrektor">Kosinus-Korrektor</option>
+        <option value="papier-1">Papier, 1 Lage</option>
+        <option value="papier-2">Papier, 2 Lagen</option>
+        <option value="papier-3">Papier, 3 Lagen</option>
+        <option value="ohne">ohne Diffusor</option>
+        <option value="anderer">anderer (in der Notiz beschreiben)</option>
+      </select>
+    </div>
+    <div class="calib-input-group" style="margin-bottom:10px">
       <label>Notiz (optional)</label>
-      <input type="text" id="trainNote" placeholder="z.B. Kosinus-Korrektor, 30 cm unter Lampe">
+      <input type="text" id="trainNote" placeholder="z.B. 30 cm unter der Lampe">
     </div>
     <button class="calib-btn" style="border-color:var(--green);color:var(--green);margin-top:0" onclick="saveTrainPoint()">💾 Datenpunkt speichern (<span id="trainCount">0</span>)</button>
     <div style="display:flex;gap:8px;margin-top:8px">
@@ -202,7 +214,7 @@
   </div>
 
   <div class="calib-note">
-    v3.4.32 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.4.33 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
     Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
     Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab gemeldetem Wert · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
@@ -234,6 +246,7 @@
     Diagnose-Protokoll: Kamera-Befehle, gemeldete Einstellungen, Bildhelligkeit und echte Kamera-Bildrate zum Exportieren · Rec: 3 Momentaufnahmen mit Kamerabild (nach 30, 60 und 90 s)<br>
     Auto-Belichtung ist nie eine Messung (immer Platzhalter) · Abgedeckte Linse: Manuell-Modus bleibt, Anzeige 0 · Belichtung stellt sich bis zu 3× selbst neu ein, sobald Licht da ist · Auswertung ohne Auto-Punkte<br>
     Flacker-Warnung nur noch bei echten Streifen, in beiden Bildrichtungen<br>
+    Stehendes Kamerabild wird erkannt (kein Messwert, Kalibrieren gesperrt) · Belichtung nach dem hellsten Farbkanal · Flacker-Prüfung ohne Pausen · Fremde Lichtfarbe heißt „Unbekannt“ · Export: App-Version und Diffusor<br>
     <span id="deviceInfo">Gerät: wird erkannt...</span>
   </div>
 </main>
@@ -328,7 +341,36 @@ const LIGHT_PROFILES={
   WHITE_FLUO:{r:0.30,g:0.38,factor:0.0140,u:0.08,name:'Leuchtstoff',note:'T5/T8-Röhren, phosphorabhängig.',detect:true}
 };
 
+// v3.4.33: Lichtfarbe, die zu keinem Profil der Auto-Erkennung passt (reines Blau,
+// Rot, Blurple; Kamera ohne Blau wie am A20s: RGB 99/42/0,7 ergab "Natriumdampf"
+// mit 0 % Konfidenz). Bis v3.4.32 rechnete die App trotzdem mit dem naechsten
+// Profil und nannte dessen Namen. Alle Zahlen hier sind Festlegungen, keine
+// Messungen:
+//   - Schwelle 0,5: conf=1-5*Abstand, also Abstand 0,1. Das ist rund die Haelfte
+//     des Abstands Sonnenlicht-Natriumdampf (0,2025). Weiter weg liegt eine Farbe
+//     nicht mehr naeher am Profil als an der Mitte zwischen den beiden Lampenarten.
+//   - PAR-Gewichte: gleichmaessig (0,33/0,34/0,33), der Standardzweig in
+//     calculatePARFromLinear. Photonen zaehlen im PAR-Bereich gleich viel; andere
+//     Gewichte setzten voraus, dass man die Lampe kennt.
+//   - Faktor 0,0185: der Weisslicht-Faktor, auf den sich die Grundskala bezieht -
+//     also keine Korrektur in irgendeine Richtung. Blau und Blurple landeten
+//     bisher auf "Sonnenlicht" und rechnen damit unveraendert weiter.
+//   - u=0,15: Mit den Faktoren und Gewichten der Profile in der Tabelle ergibt
+//     sich fuer reines Blau, Blurple, reines Rot und die A20s-Farbe das 0,76- bis 1,27-Fache des
+//     Werts von "Unbekannt". (Natriumdampf ist bei Blau und Blurple ausgenommen,
+//     es kommt nicht in Frage.) Halbe Breite 0,26, als Gleichverteilung /sqrt(3) = 0,15.
+//     Nicht enthalten ist, wie die Kamera schmale Spektren sieht.
+// Nicht in LIGHT_PROFILES, weil es weder waehlbar noch ein Ziel der Erkennung ist.
+const UNKNOWN_PROFILE={factor:0.0185,u:0.15,name:'Unbekannt'};
+const DETECT_MIN_CONF=0.5;
+function profileUncertainty(id){return LIGHT_PROFILES[id]?.u??UNKNOWN_PROFILE.u;}
+
 const SIGNAL_CRIT_LIN=0.003,SIGNAL_LOW_LIN=0.02;
+// v3.4.33: Wie viel Signal hat der Sensor? Massgeblich ist der hellste Farbkanal, nicht
+// die Augenhelligkeit Y: Dort zaehlt Blau nur 7 %, gut belichtetes Blau galt als "zu
+// dunkel". Bei weissem Licht sind beide gleich. Muss zur Belichtungs-Einstellung
+// passen, die seit v3.4.33 ebenfalls nach dem hellsten Kanal geht (sampleFrameLevel).
+function sensorSignalLin(r,g,b){return Math.max(r,g,b);}
 function classifySignal(yMeanLin){
   if(yMeanLin<SIGNAL_CRIT_LIN) return{level:'critical',label:'Zu dunkel',color:'var(--red)'};
   if(yMeanLin<SIGNAL_LOW_LIN) return{level:'low',label:'Schwach',color:'var(--amber)'};
@@ -440,14 +482,20 @@ class LightSourceDetector {
     this.profiles={};
     for(const[key,p]of Object.entries(LIGHT_PROFILES)){if(p.detect!==false)this.profiles[key]=p;}
     this.lastDetection=null;this.detectionCounter=0;this.hysteresisThreshold=3;this.locked=false;
+    this.unknown=null;this.unknownCounter=0;
+  }
+  // v3.4.33: 'nearest' ist das Profil, das bis v3.4.32 gemeldet worden waere. Es wird
+  // weiter genau so bestimmt wie dort (samt Hysterese), weil alte Auto-Kalibrierungen
+  // darauf beruhen (s. calcProfileKey).
+  result(conf,suffix=''){
+    const nearest=this.lastDetection.key;
+    const p=this.unknown?UNKNOWN_PROFILE:this.profiles[nearest];
+    return{id:this.unknown?'UNKNOWN':nearest,name:p.name+suffix,factor:p.factor,conf:conf,nearest:nearest};
   }
   detect(R,G,B){
-    if(this.locked && this.lastDetection){
-      const p=this.profiles[this.lastDetection.key];
-      return{id:this.lastDetection.key,name:p.name+' (fixiert)',factor:p.factor,conf:this.lastDetection.conf||0.5};
-    }
+    if(this.locked && this.lastDetection) return this.result(this.lastDetection.conf,' (fixiert)');
     const sum=R+G+B;
-    if(sum<30) return{id:'UNKNOWN',name:'Zu dunkel',factor:0.0185,conf:0};
+    if(sum<30) return{id:'UNKNOWN',name:'Zu dunkel',factor:UNKNOWN_PROFILE.factor,conf:0,nearest:null};
     const r=R/sum,g=G/sum;
     let bestKey='SUNLIGHT',minDist=Infinity;
     for(const[key,profile]of Object.entries(this.profiles)){
@@ -472,12 +520,20 @@ class LightSourceDetector {
     // (bestKey/Hysterese oben), nicht fuer die Anzeige.
     const hp=this.profiles[bestKey];
     const dist=Math.sqrt((r-hp.r)**2+(g-hp.g)**2);
-    const conf=Math.max(0,1-dist*5);
+    // v3.4.33: Passt auch das beste Profil nicht, heisst die Quelle "Unbekannt" -
+    // mit derselben Traegheit wie ein Profilwechsel, damit eine Farbe an der Grenze
+    // den Wert nicht hin und her springen laesst. Die Konfidenz ist dann die des
+    // besten Profils: das ist die Zahl, an der es gescheitert ist.
+    const bestConf=Math.max(0,1-minDist*5),fremd=bestConf<DETECT_MIN_CONF;
+    if(this.unknown===null) this.unknown=fremd;
+    else if(this.unknown!==fremd){if(++this.unknownCounter>=this.hysteresisThreshold){this.unknown=fremd;this.unknownCounter=0;}}
+    else this.unknownCounter=0;
+    const conf=this.unknown?bestConf:Math.max(0,1-dist*5);
     this.lastDetection={key:bestKey,dist:dist,conf:conf};
-    return{id:bestKey,name:hp.name,factor:hp.factor,conf:conf};
+    return this.result(conf);
   }
   lock(){this.locked=true;}
-  unlock(){this.locked=false;this.lastDetection=null;this.detectionCounter=0;}
+  unlock(){this.locked=false;this.lastDetection=null;this.detectionCounter=0;this.unknown=null;this.unknownCounter=0;}
 }
 
 // Sucht Rolling-Shutter-Streifen: deutliche Wechsel hell/dunkel quer ueber das Bild.
@@ -732,7 +788,8 @@ class RollingMedian{
 function computeQuality(o){
   const qClip=ramp01(o.clipRatio,Q_CLIP_FULL,Q_CLIP_ZERO);
   const qUniformity=o.uniformityCV===null?1:ramp01(o.uniformityCV,Q_UNI_FULL,Q_UNI_ZERO);
-  const qSignal=ramp01(o.yMeanLin,SIGNAL_FULL_LIN,SIGNAL_CRIT_LIN);
+  // v3.4.33: Signal nach dem hellsten Farbkanal (s. sensorSignalLin); ohne Angabe wie bisher Y.
+  const qSignal=ramp01(o.signalLin??o.yMeanLin,SIGNAL_FULL_LIN,SIGNAL_CRIT_LIN);
   const qStability=o.temporalCV===null?1:ramp01(o.temporalCV,Q_STAB_FULL,Q_STAB_ZERO);
   const q=qClip*qUniformity*qSignal*qStability;
   let weakest='clip',wVal=qClip;
@@ -1017,7 +1074,8 @@ function exposureStatus(hs){
   if(!hs.isoReported) missing.push('ISO');
   return{missing:missing,placeholder:!hs.constraintsApplied};
 }
-// Zielband der Belichtungs-Einstellung (mittlere Bildhelligkeit, 0-255), s. tuneExposure.
+// Zielband der Belichtungs-Einstellung (0-255), s. tuneExposure. Verglichen wird seit
+// v3.4.33 der hellste Farbkanal (s. sampleFrameLevel), nicht mehr die Augenhelligkeit.
 const TUNE_Y_MIN=25,TUNE_Y_MAX=220;
 // v3.4.31: Warum gibt es gerade nur einen Platzhalter, und was hilft? Steht in der
 // Unsicherheitszeile hinter "Keine Messung: ". retriesLeft: s. exposureRetry.
@@ -1244,9 +1302,9 @@ function exposureRetriesLeft(){
   if(!hardwareSettings||hardwareSettings.constraintsApplied||!hardwareSettings.manualAvailable) return 0;
   return Math.max(0,EXPOSURE_RETRY_WAIT_MS.length-exposureRetry.n);
 }
-function exposureRetryDue(yGamma){
+function exposureRetryDue(level){ // level: hellster Farbkanal, wie bei der Einstellung selbst
   if(exposureRetry.running||exposureRetriesLeft()===0) return false;
-  exposureRetry.brightFrames=(yGamma>=TUNE_Y_MIN&&yGamma<=TUNE_Y_MAX)?exposureRetry.brightFrames+1:0;
+  exposureRetry.brightFrames=(level>=TUNE_Y_MIN&&level<=TUNE_Y_MAX)?exposureRetry.brightFrames+1:0;
   return exposureRetry.brightFrames>=EXPOSURE_RETRY_BRIGHT_FRAMES&&performance.now()>=exposureRetry.notBefore;
 }
 let clipCriticalFrames=0,clipEvApplied=false,clipHintShown=false;
@@ -1316,6 +1374,28 @@ let calibOffset=0,calibPoints=0;
 // hatten. Eine Warnung, die staendig steht, liest niemand mehr.
 const ISO_MODEL=2;
 let calibIsoLegacy=false;
+// v3.4.33: "Unbekannt" (s. UNKNOWN_PROFILE) rechnet mit anderen Zahlen als das Profil,
+// das die Auto-Erkennung bis v3.4.32 fuer dieselbe Farbe nahm: beim A20s rund 5 %
+// weniger als "Natriumdampf", bei gruenem Licht ein Drittel mehr als "Leuchtstoff".
+// Eine unter "Auto" gespeicherte Kalibrierung gilt aber fuer den damaligen Rohwert.
+// Nachtraeglich umrechnen laesst sie sich nicht - welches Profil erkannt war, steht
+// nicht dabei. Deshalb rechnet die App, solange eine solche Kalibrierung aktiv ist,
+// unter "Auto" weiter mit dem naechsten Profil; angezeigt wird trotzdem "Unbekannt".
+// Neue Speicherstaende tragen autoModel:2. Punkte auf der alten Basis (auch ein zweiter
+// Punkt zu einer alten Kalibrierung) bleiben bei 1; erst nach "Reset" bzw. dem
+// Loeschen aller Punkte gilt die neue Basis.
+const AUTO_MODEL=2;
+let calibAutoLegacy=false;
+let detectedNearest=null; // naechstes Profil der letzten Auto-Erkennung
+// Profil, mit dessen Faktor und Gewichten gerechnet wird - fast immer das gemeldete.
+function calcProfileKey(id,nearest){
+  return id==='UNKNOWN'&&nearest&&manualLightKey==='AUTO'&&customCalibFactor!==null&&calibAutoLegacy?nearest:id;
+}
+// Kalibrierung entfernt -> die Rohwert-Basis unter "Auto" kann sich geaendert haben.
+function calibBasisChanged(){
+  if(!isMeasuring||manualLightKey!=='AUTO') return;
+  calibRawMedian.reset();lastAiUpdate=0;profileSwitchPending=true;
+}
 // v3.4.10: Stuetzstellen der aktiven Kalibrierung, damit calibRangeStatus()
 // pro Frame ohne localStorage-Zugriff auskommt. Werden bei jedem Laden und
 // jedem Speichern mitgefuehrt; null = Bereich unbekannt (Legacy-Faktor ohne
@@ -1338,13 +1418,13 @@ function calibLegacyKey(){return CALIB2_KEY+'_'+cameraFacing;}
 function readCalib2(key){try{return JSON.parse(localStorage.getItem(key))||null;}catch(e){return null;}}
 function loadCalib2Data(){return readCalib2(calibStorageKey());}
 function loadCalib(){
-  calibLegacyScope=false;calibIsoLegacy=false;
+  calibLegacyScope=false;calibIsoLegacy=false;calibAutoLegacy=false;
   calibP1=null;calibP2=null;calibFit=null;
   const d=loadCalib2Data();
   if(d){
     const c=computeCalib2(d.p1||null,d.p2||null);
     if(c){customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;
-      calibIsoLegacy=!(d.isoModel>=ISO_MODEL);
+      calibIsoLegacy=!(d.isoModel>=ISO_MODEL);calibAutoLegacy=!(d.autoModel>=AUTO_MODEL);
       calibP1=d.p1||null;calibP2=d.p2||null;calibFit=c;return;}
   }
   // Legacy-Fallback: vor v3.4.3 gespeicherte Kalibrierung (nur pro Kamera).
@@ -1355,12 +1435,12 @@ function loadCalib(){
   if(legacy){
     const c=computeCalib2(legacy.p1||null,legacy.p2||null);
     if(c){customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;calibLegacyScope=true;
-      calibIsoLegacy=!(legacy.isoModel>=ISO_MODEL);
+      calibIsoLegacy=!(legacy.isoModel>=ISO_MODEL);calibAutoLegacy=true;
       calibP1=legacy.p1||null;calibP2=legacy.p2||null;calibFit=c;return;}
   }
   customCalibFactor=loadCalibFactor();calibOffset=0;calibPoints=customCalibFactor!==null?1:0;
   if(customCalibFactor!==null){
-    calibLegacyScope=true;calibIsoLegacy=true;
+    calibLegacyScope=true;calibIsoLegacy=true;calibAutoLegacy=true;
     // v3.4.11 FIX (Review/tin): Auch der ganz alte Steigungs-Faktor (CALIB_KEY,
     // v3.3.x) braucht einen calibFit - sonst meldet calibRangeStatus() den
     // Zustand 'uncalibrated', WAEHREND die App kalibriert ist, und die
@@ -1458,6 +1538,7 @@ function calibRawCheck(){
 function updateCalibRawDisplay(){
   const el=document.getElementById('currentRawVal');
   if(!el) return;
+  if(camStall.active||exposureStatus(hardwareSettings).placeholder){el.textContent='–––';return;} // v3.4.33: kein Messwert
   const v=calibRawValue();
   el.textContent=v===null?(isMeasuring&&currentRawPPFDUncalibrated>0?'wird gemittelt …':'–––'):(v<10?v.toFixed(1):String(Math.round(v)));
 }
@@ -1516,7 +1597,7 @@ function initLightSourceSelect(){
 }
 function updateLightSourceNote(){
   const n=document.getElementById('lightSourceNote');
-  if(manualLightKey==='AUTO'){n.textContent='Automatische Erkennung (grobe Heuristik – weiße LEDs werden teils als Sonnenlicht klassifiziert; bei Bedarf manuell wählen).';return;}
+  if(manualLightKey==='AUTO'){n.textContent='Automatische Erkennung (grobe Heuristik – weiße LEDs werden teils als Sonnenlicht klassifiziert, farbiges Licht als „Unbekannt“; bei Bedarf manuell wählen).';return;}
   const p=LIGHT_PROFILES[manualLightKey];
   n.textContent='Faktor ×'+p.factor.toFixed(4)+' · Unsicherheit ±'+Math.round(p.u*100)+'% (nominal) · '+p.note;
 }
@@ -1599,6 +1680,68 @@ function diagBildStand(){
   return{bildNr:diagCam.bilder,bildAlter_ms:alter,
     fpsKamera:frisch&&diagCam.fps!==null?Math.round(diagCam.fps*10)/10:null};
 }
+// v3.4.33: Steht das Kamerabild? Bis v3.4.32 rechnete die App ein eingefrorenes Bild
+// weiter aus: Bei 500 umol eingefroren, danach nur noch 50, zeigte sie 501 mit Q 100 %
+// und "Stabilitaet" (Simulation) - und liess sich darauf kalibrieren. An einem Handy
+// ist das noch nicht beobachtet; in den vier Protokollen vom 24.12.2026 war das letzte
+// Bild nie aelter als 115 ms.
+// Zwei Bedingungen, damit ein lebendes Bild nicht faelschlich gesperrt wird:
+//   1. Der Browser meldet seit CAMERA_STALL_MS kein neues Bild (requestVideoFrameCallback;
+//      bei sehr langer Belichtung entsprechend laenger).
+//   2. Die Pixel sind seit CAMERA_STALL_SAME_MS exakt dieselben. Browser duerfen die
+//      Meldungen drosseln, etwa wenn das Videobild nicht sichtbar ist; ein lebendes
+//      Kamerabild rauscht aber.
+// Ohne requestVideoFrameCallback bleibt nur, was der Track selbst sagt (muted). Ein
+// beendeter Track gilt immer als Stillstand.
+// Kommen wieder Bilder, sind die ersten womoeglich noch alte aus der Warteschlange der
+// Kamera (am A20s bis zu 14 Bilder Verzug) - deshalb CAMERA_STALL_RESUME_MS warten.
+const CAMERA_STALL_MS=2000,CAMERA_STALL_SAME_MS=1000,CAMERA_STALL_RESUME_MS=500;
+const camStall={active:false,sig:null,sigSince:0,letzterEintrag:0,weiterSeit:null};
+function resetCameraStall(){camStall.active=false;camStall.sig=null;camStall.sigSince=0;camStall.weiterSeit=null;}
+function frameSignature(d){let h=0;for(let i=0;i<d.length;i+=68) h=(Math.imul(h,31)+d[i]+(d[i+1]<<8)+(d[i+2]<<16))|0;return h;}
+function cameraStalled(data){
+  let tr=null;try{tr=activeStream?.getVideoTracks()[0]||null;}catch(e){}
+  if(tr&&tr.readyState==='ended') return true;
+  if(!diagCam.verfuegbar) return !!(tr&&tr.muted===true);
+  const now=performance.now(),alter=diagCam.letztes===null?0:now-diagCam.letztes;
+  const grenze=Math.max(CAMERA_STALL_MS,4000*(hardwareSettings?.exposureTime||0));
+  if(alter<=grenze-CAMERA_STALL_SAME_MS){camStall.sig=null;return false;}
+  const sig=frameSignature(data);
+  if(sig!==camStall.sig){camStall.sig=sig;camStall.sigSince=now;return false;}
+  return alter>grenze&&now-camStall.sigSince>=CAMERA_STALL_SAME_MS;
+}
+const CAMERA_STALL_MSG='Die Kamera liefert keine neuen Bilder – es gibt keinen gültigen Messwert. Geht es nicht von selbst weiter, Kamera neu starten.';
+// Alles verwerfen, was aus dem stehenden Bild stammt: Der letzte Wert saehe sonst aus
+// wie ein aktueller, und nach dem Weiterlaufen naeherte sich die Anzeige dem neuen
+// Licht erst vom alten Wert her an.
+function showCameraStall(){
+  if(!camStall.active){
+    camStall.active=true;camStall.letzterEintrag=performance.now();
+    diag('kamerastillstand',{steht:true,...diagBildStand()});
+    showError(CAMERA_STALL_MSG);
+  }else if(performance.now()-camStall.letzterEintrag>=1000){ // Protokoll laeuft weiter, sonst entstuende eine Luecke
+    camStall.letzterEintrag=performance.now();
+    diag('zustand',{stillstand:true,modus:hardwareSettings?.constraintsApplied?'manuell':'software',anzeige:'–––',...diagBildStand()});
+  }
+  kalman.reset();ppfdMedian.reset();temporalStats.reset();calibRawMedian.reset();acceptedStreak=0;
+  clipCriticalFrames=0;blackFrameCount=0;lastQuality=null;lastUncertainty=null;
+  const set=(id,t)=>{document.getElementById(id).textContent=t;};
+  set('ppfdVal','–––');document.getElementById('ppfdVal').style.opacity='0.4';
+  set('zoneBadge','Kamerabild steht – keine Messung');
+  document.getElementById('zoneBadge').style.color='var(--amber)';document.getElementById('zoneBadge').style.borderColor='var(--amber)';
+  set('uncertaintyVal','Keine Messung: Die Kamera liefert keine neuen Bilder');
+  set('dliVal','DLI 12h: – · 18h: – mol·m⁻²·d⁻¹');
+  setCalibRangeLine('');
+  for(const id of ['luxVal','yMeanVal','uniformityVal','reliabilityVal','signalVal','clippingVal','flickerVal']) set(id,'–');
+  document.getElementById('flickerWarning').style.display='none';
+  document.getElementById('qualityStatus').style.display='none';
+}
+function endCameraStall(){
+  resetCameraStall();
+  diag('kamerastillstand',{steht:false,...diagBildStand()});
+  document.getElementById('qualityStatus').style.display='block';
+  lastAiUpdate=0; // Lichtquelle und Flackern sofort neu bestimmen
+}
 function diagSettings(track){
   try{
     const s=track.getSettings()||{};
@@ -1661,8 +1804,9 @@ function startDiagFrameCounter(stream){
   };
   try{video.requestVideoFrameCallback(cb);}catch(e){diag('kamerabilder',{verfuegbar:false,fehler:String(e)});}
 }
+function appVersion(){return (String(document.title||'').match(/v(\d+\.\d+\.\d+)/)||[])[1]||null;}
 function diagExportText(){
-  const version=(String(document.title||'').match(/v(\d+\.\d+\.\d+)/)||[])[1]||null;
+  const version=appVersion();
   const meta={app:'PPFD Meter Pro',version:version,erstellt:new Date().toISOString(),protokollStart:diagStartIso,
     geraet:(document.getElementById('trainDevice')?.value||'').trim()||null,userAgent:navigator.userAgent,
     kamera:cameraFacing,eintraege:diagLog.length,verworfen:diagDropped,hinweis:'t = Millisekunden seit Protokollstart'};
@@ -1794,12 +1938,18 @@ function getDynamicCalibrationConstant(iso,exposureTime){
 }
 const EXP_UNIT=1e-4;
 
-function sampleFrameY(){
+// v3.4.33: Geregelt wird nach dem HELLSTEN FARBKANAL (Mittel ueber das Bild, 0-255),
+// nicht mehr nach der Augenhelligkeit Y. Dort zaehlt Blau 11 % und Rot 30 %: Unter
+// Blau, Rot oder Blurple brannte der Kanal aus, waehrend Y im Zielband blieb, und erst
+// die Notbremse bei Uebersteuerung (stepDownExposureManual) kuerzte nach. Bei weissem
+// Licht sind beide Werte gleich. Im Protokoll stehen beide: 'y' wie bisher, damit
+// aeltere Protokolle vergleichbar bleiben, und 'kanal' als der Wert, der regelt.
+function sampleFrameLevel(){
   ctx.drawImage(video,0,0,PROC_W,PROC_H);
   const d=ctx.getImageData(0,0,PROC_W,PROC_H).data;
-  let sum=0,n=0;
-  for(let i=0;i<d.length;i+=32){sum+=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];n++;}
-  const y=sum/n;
+  let sR=0,sG=0,sB=0,n=0;
+  for(let i=0;i<d.length;i+=32){sR+=d[i];sG+=d[i+1];sB+=d[i+2];n++;}
+  const y=(0.299*sR+0.587*sG+0.114*sB)/n,level=Math.max(sR,sG,sB)/n;
   // v3.4.29: nur Belichtungs-Einstellung (Tuning/Verify). v3.4.30: dazu, ob seit
   // dem letzten Stellbefehl ueberhaupt ein neues Kamerabild kam - sonst laesst sich
   // "App wertet alte Bilder aus" nicht von "Kamera ignoriert den Befehl"
@@ -1810,9 +1960,9 @@ function sampleFrameY(){
   // nachlaufen, aussagekraeftig ist die 0 also erst einige 10 ms nach dem Befehl).
   {const st=diagBildStand();let g=null;
    try{const tr=activeStream?.getVideoTracks()[0];if(tr){const e=diagSettings(tr);g={exposureMode:e.exposureMode,exposureTime:e.exposureTime,iso:e.iso};}}catch(e){}
-   diag('helligkeit',{y:Math.round(y*10)/10,bildNr:st.bildNr,bildAlter_ms:st.bildAlter_ms,
+   diag('helligkeit',{y:Math.round(y*10)/10,kanal:Math.round(level*10)/10,bildNr:st.bildNr,bildAlter_ms:st.bildAlter_ms,
      neueBilderSeitBefehl:st.bildNr===null?null:diagCam.bilder-diagBefehlBei,gemeldet:g});}
-  return y;
+  return level;
 }
 // v3.4.31: Nach einem Stellbefehl erst bewerten, wenn die Bilder ihn zeigen
 // KOENNEN (HANDOFF Punkt 15). Eine Android-Kamera hat bei jedem Befehl noch
@@ -1853,13 +2003,13 @@ async function waitForFrames(track,minMs,until=Infinity){
 // PWM-Artefakt. Nur für die Verify-/Band-Entscheidung, nicht für die
 // Rampen-Schleife (dort korrigiert sich ein dunkles Sample selbst nach).
 const PWM_SAMPLE_GAP_MS=120,PWM_SAMPLE_EXTRA=2;
-async function sampleFrameYPwm(){
-  let m=sampleFrameY();
-  for(let k=0;k<PWM_SAMPLE_EXTRA;k++){await new Promise(r=>setTimeout(r,PWM_SAMPLE_GAP_MS));m=Math.max(m,sampleFrameY());}
+async function sampleFrameLevelPwm(){
+  let m=sampleFrameLevel();
+  for(let k=0;k<PWM_SAMPLE_EXTRA;k++){await new Promise(r=>setTimeout(r,PWM_SAMPLE_GAP_MS));m=Math.max(m,sampleFrameLevel());}
   return m;
 }
 // v3.4.4: Kostenmodell des Verify-Blocks in tuneExposure, hier definiert weil
-// die Zahl von sampleFrameYPwm abhaengt - wer oben das Sampling aendert, sieht
+// die Zahl von sampleFrameLevelPwm abhaengt - wer oben das Sampling aendert, sieht
 // hier direkt, dass das Budget mitwandern muss.
 // Der Block macht: applyConstraints + Settle + PWM-Sample + applyConstraints +
 // Settle + PWM-Sample. Settle ist 2x500ms, ein PWM-Sample kostet
@@ -1893,6 +2043,7 @@ function loadBlackLevel(){
 const BLACKLEVEL_PLACEHOLDER_MSG='Schwarzwert geht nur mit fester Belichtung: Kamera erst im Licht starten, bis „Hardware-Modus: Manuell“ dasteht, dann hier tippen und die Linse abdecken.';
 async function measureBlackLevel(){
   if(!isMeasuring){showError('Erst Messung starten, dann Linse komplett abdecken.');return;}
+  if(camStall.active){showError(CAMERA_STALL_MSG);return;} // v3.4.33
   if(exposureStatus(hardwareSettings).placeholder){showError(BLACKLEVEL_PLACEHOLDER_MSG);return;}
   // v3.3.13 FIX (Review): isMeasuring wurde nur am Anfang geprüft. Stoppte
   // oder wechselte der Nutzer die Kamera während der ~2,5s-Messung, sampelte
@@ -2001,7 +2152,7 @@ async function tuneExposure(track,cap,startReq){
   // (targetBandMet entscheidet dann wie gehabt über den Fallback).
   // v3.4.4 FIX (Review): Das Budget wurde nur an den Schleifen-EINTRITTEN
   // geprueft, nie innerhalb eines Blocks. Der Verify-Block ist aber nicht
-  // billig - 2x500ms Settle plus 2x sampleFrameYPwm (je ~240ms seit v3.3.15,
+  // billig - 2x500ms Settle plus 2x sampleFrameLevelPwm (je ~240ms seit v3.3.15,
   // das die Kosten erhoeht hat, ohne das Budget nachzuziehen) = ~1,5s. Wer
   // bei 7999ms eintrat, lief bis ~9,5s und fraß damit genau die Reserve auf,
   // die das Budget dem 15s-Watchdog verschaffen sollte (Video-Ready darf
@@ -2010,7 +2161,7 @@ async function tuneExposure(track,cap,startReq){
   const deadline=performance.now()+8000;
   // v3.4.31: Helligkeit nach einem Stellbefehl. 'vorher' ist die Helligkeit davor:
   // Hat sich nichts geaendert, ist es vermutlich noch das alte Bild - dann bis zu
-  // zweimal nachwarten, soweit das Budget reicht. Noetig, weil sampleFrameYPwm das
+  // zweimal nachwarten, soweit das Budget reicht. Noetig, weil sampleFrameLevelPwm das
   // HELLSTE von drei Bildern nimmt: Beim Abdunkeln genuegt ein altes darunter, und
   // die App haelt ein fast schwarzes Bild fuer gut belichtet (A20s, 157 statt 1,6).
   const PWM_MS=PWM_SAMPLE_EXTRA*PWM_SAMPLE_GAP_MS,STEP_MS=VERIFY_SETTLE_MS+PWM_MS;
@@ -2018,22 +2169,22 @@ async function tuneExposure(track,cap,startReq){
     let v=vorher;
     for(let k=0;k<3&&(k===0||(Math.abs(v-vorher)<=5&&performance.now()<deadline-STEP_MS));k++){
       await waitForFrames(track,VERIFY_SETTLE_MS,deadline-PWM_MS);
-      v=await sampleFrameYPwm(); // v3.3.15: PWM-robust - ein dunkles PWM-Frame hier verwarf sonst den nachgewiesenen Lock
+      v=await sampleFrameLevelPwm(); // v3.3.15: PWM-robust - ein dunkles PWM-Frame hier verwarf sonst den nachgewiesenen Lock
     }
     return v;
   };
   let req=startReq,trail=[startReq],y=0;
   const capMin=cap.exposureTime?.min??startReq,capMax=cap.exposureTime?.max??startReq;
-  let prevY=sampleFrameY();
+  let prevY=sampleFrameLevel();
   // v3.4.22: beobachtete Reaktion auf die Rampen-Schritte (s. rampReactionObserved).
   let rampEvidence=false,pendingStep=null;
   for(let iter=0;iter<6;iter++){
     if(performance.now()>deadline) break;
     await waitForFrames(track,500,deadline); // v3.4.31: nicht auf alten Bildern entscheiden
     if(track.readyState==='ended') break;    // v3.4.31: inzwischen gestoppt (Neuversuch, Start abgebrochen)
-    y=sampleFrameY();
+    y=sampleFrameLevel();
     let stall=0;
-    while(Math.abs(y-prevY)<2&&stall<5&&performance.now()<deadline){await new Promise(r=>setTimeout(r,200));y=sampleFrameY();stall++;}
+    while(Math.abs(y-prevY)<2&&stall<5&&performance.now()<deadline){await new Promise(r=>setTimeout(r,200));y=sampleFrameLevel();stall++;}
     if(pendingStep){
       if(rampReactionObserved(pendingStep,track.getSettings().exposureTime)) rampEvidence=true;
       pendingStep=null;
@@ -2056,7 +2207,7 @@ async function tuneExposure(track,cap,startReq){
     try{
       await track.applyConstraints({advanced:[{exposureTime:req}]});
       await waitForFrames(track,500,deadline);
-      y=sampleFrameY();
+      y=sampleFrameLevel();
       trail.push(req+'(anti-sat)');
     }catch(e){}
   }
@@ -2107,7 +2258,7 @@ async function tuneExposure(track,cap,startReq){
         // lange, dass die zweite noch ins Budget passt.
         await track.applyConstraints({advanced:[{exposureTime:testReq}]});
         await waitForFrames(track,VERIFY_SETTLE_MS,deadline-VERIFY_COST_MS/2);
-        const testY=await sampleFrameYPwm(); // v3.3.15: PWM-robust (s. Helper)
+        const testY=await sampleFrameLevelPwm(); // v3.3.15: PWM-robust (s. Helper)
         const liveTest=track.getSettings().exposureTime;
         await track.applyConstraints({advanced:[{exposureTime:req}]});
         y=await yAfterCommand(testY);
@@ -2213,7 +2364,7 @@ async function applyHardwareConstraints(stream){
         // auf 'continuous' zurückgesetzt, die Kamera bleibt bei tuned.req).
         if(!tuned.targetBandMet&&!tuned.hasVerify){
           console.warn('[PPFD] tuneExposure außerhalb Zielband (finalY='+tuned.finalY.toFixed(1)+'). Fallback auf Auto.');
-          const debugStr=`min=${cap.exposureTime?.min ?? '?'} max=${cap.exposureTime?.max ?? '?'} tune=${tuned.trail.join('→')} Y=${tuned.finalY.toFixed(1)} nach=? →FALLBACK`;
+          const debugStr=`min=${cap.exposureTime?.min ?? '?'} max=${cap.exposureTime?.max ?? '?'} tune=${tuned.trail.join('→')} Kanal=${tuned.finalY.toFixed(1)} nach=? →FALLBACK`;
           showExposureDebug(stream,debugStr);
           result.exposureTime=1/250;
           result.fallbackMode='exposure-out-of-range';
@@ -2241,7 +2392,7 @@ async function applyHardwareConstraints(stream){
       }
       const ns=track.getSettings();
       if(result.wbManual && ns.whiteBalanceMode) result.wbManual=ns.whiteBalanceMode==='manual';
-      const debugStr=`min=${cap.exposureTime?.min ?? '?'} max=${cap.exposureTime?.max ?? '?'} tune=${result.exposureTuneTrail ?? '–'} Y=${result.exposureTuneY?.toFixed(1) ?? '?'} nach=${ns.exposureTime ?? '?'} →${ns.exposureTime?(ns.exposureTime*EXP_UNIT).toFixed(6):'?'}s`;
+      const debugStr=`min=${cap.exposureTime?.min ?? '?'} max=${cap.exposureTime?.max ?? '?'} tune=${result.exposureTuneTrail ?? '–'} Kanal=${result.exposureTuneY?.toFixed(1) ?? '?'} nach=${ns.exposureTime ?? '?'} →${ns.exposureTime?(ns.exposureTime*EXP_UNIT).toFixed(6):'?'}s`;
       showExposureDebug(stream,debugStr);
       console.log('[PPFD DEBUG]',debugStr);
       // v3.4.26 FIX: Ist-Werte und OB sie gemeldet wurden auch im Manuell-Pfad
@@ -2340,6 +2491,7 @@ function deleteCalibPoint(n){
   if(pts.length===0){try{localStorage.removeItem(calibStorageKey());}catch(e){}}
   else{d.p1=pts[0];d.p2=null;try{localStorage.setItem(calibStorageKey(),JSON.stringify(d));}catch(e){}}
   loadCalib();
+  if(pts.length===0) calibBasisChanged(); // v3.4.33
   updateCalibDisplay();
   showError(pts.length===0
     ?'Kalibrierpunkt gelöscht – für „'+calibScopeLabel()+'" ist die Anzeige jetzt unkalibriert.'
@@ -2362,7 +2514,7 @@ const SETTLE_WAIT_MSG='Kamera stellt sich noch ein – warten, bis der Messwert 
 const PROFILE_SWITCH_WAIT_MSG='Lichtprofil wurde gerade gewechselt – einen Moment warten, bis der Messwert neu berechnet ist.';
 // v3.4.27/31: Auto-Belichtung ist keine Messung (s. exposureStatus) - also auch
 // keine Grundlage fuer Kalibrierung oder Trainingspunkte.
-const EXPOSURE_PLACEHOLDER_MSG='Die Kamera regelt die Belichtung selbst – der angezeigte Wert ist nur ein Platzhalter. Kalibrieren und Trainingspunkte gehen nur, wenn „Hardware-Modus: Manuell“ dasteht.';
+const EXPOSURE_PLACEHOLDER_MSG='Die Kamera regelt die Belichtung selbst – einen Messwert gibt es so nicht, „–––“ ist nur ein Platzhalter. Kalibrieren und Trainingspunkte gehen nur, wenn „Hardware-Modus: Manuell“ dasteht.';
 // v3.4.27: Der Software-Gain-Regler ("Manueller Korrekturfaktor") wird in den
 // Rohwert einmultipliziert - und damit in jeden Kalibrierpunkt. Die
 // Kalibrierung ist dauerhaft, der Regler nicht: jeder Kamerastart setzt ihn auf
@@ -2375,6 +2527,7 @@ const EXPOSURE_PLACEHOLDER_MSG='Die Kamera regelt die Belichtung selbst – der 
 function softwareGainActive(){return useSoftwareGain&&Math.abs(gainController.gain-1)>1e-9;}
 const gainNeutralMsg=()=>'Software-Gain steht auf '+gainController.gain.toFixed(2)+'× – für Kalibrierung und Trainingspunkte erst auf Neutral (1,00×) stellen. Der Regler steckt sonst im gespeicherten Wert und springt beim nächsten Kamerastart zurück.';
 function applyCalibration(){
+  if(camStall.active){showError(CAMERA_STALL_MSG);return;} // v3.4.33
   // v3.4.31: vor der Einschwing-Sperre - deren Rat ("warten, bis der Messwert
   // angezeigt wird") fuehrt im Auto-Modus nirgendwohin, dort kommt keiner.
   if(exposureStatus(hardwareSettings).placeholder){showError(EXPOSURE_PLACEHOLDER_MSG);return;} // v3.4.27
@@ -2413,7 +2566,8 @@ function applyCalibration(){
   // gespeicherten Schwarzwert (vor v3.4.28) sind nicht beurteilbar und bleiben.
   let blReset=false;
   if(d&&d.p1&&Number.isFinite(d.p1.bl)&&!sameBlackLevel(d.p1.bl,blackLevelLin)){d=null;blReset=true;}
-  if(!d||!d.p1) d={p1:pt,p2:null};
+  // v3.4.33: Basis, auf der dieser Rohwert entstand (s. calibAutoLegacy).
+  if(!d||!d.p1) d={p1:pt,p2:null,autoModel:customCalibFactor!==null&&calibAutoLegacy?1:AUTO_MODEL};
   else d.p2=pt;
   d.isoModel=ISO_MODEL;
   const c=computeCalib2(d.p1,d.p2);
@@ -2430,7 +2584,7 @@ function applyCalibration(){
   try{localStorage.setItem(calibStorageKey(),JSON.stringify(d));}catch(e){}
   try{localStorage.removeItem(calibLegacyKey());}catch(e){}
   try{localStorage.removeItem(CALIB_KEY+'_'+cameraFacing);}catch(e){} // Legacy-Faktor ersetzt
-  customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;calibLegacyScope=false;calibIsoLegacy=false;
+  customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;calibLegacyScope=false;calibIsoLegacy=false;calibAutoLegacy=!(d.autoModel>=AUTO_MODEL);
   calibP1=d.p1||null;calibP2=d.p2||null;calibFit=c; // v3.4.10: Stuetzstellen mitziehen
   updateCalibDisplay();
   if(isoReset) showError('Frühere Kalibrierpunkte stammten aus dem alten ISO-Modell und wurden verworfen – dies ist jetzt Punkt 1.');
@@ -2471,12 +2625,13 @@ function countCalibKeys(facing){
 // Kalibrierung), aber gemeldet, wenn dort noch etwas liegt - ein
 // Aufbau-Wechsel betrifft sie oft ebenso.
 function resetCalibration(){
-  customCalibFactor=null;calibOffset=0;calibPoints=0;calibLegacyScope=false;calibIsoLegacy=false;
+  customCalibFactor=null;calibOffset=0;calibPoints=0;calibLegacyScope=false;calibIsoLegacy=false;calibAutoLegacy=false;
   calibP1=null;calibP2=null;calibFit=null; // v3.4.10
   let removed=0;
   for(const k of calibKeysFor(cameraFacing)){
     try{if(localStorage.getItem(k)!==null){localStorage.removeItem(k);removed++;}}catch(e){}
   }
+  calibBasisChanged(); // v3.4.33
   updateCalibDisplay();
   const other=cameraFacing==='user'?'environment':'user';
   const otherLeft=countCalibKeys(other);
@@ -2493,6 +2648,11 @@ function updateTrainCount(){
   document.getElementById('trainCount').textContent=loadTrainData().length;
 }
 const TRAINDEVICE_KEY='ppfd_traindevice_v1';
+const TRAINDIFFUSOR_KEY='ppfd_traindiffusor_v1';
+const TRAIN_DIFFUSORS=['kosinus-korrektor','papier-1','papier-2','papier-3','ohne','anderer']; // = Werte der Auswahl #trainDiffusor
+function initTrainDiffusor(){
+  try{const v=localStorage.getItem(TRAINDIFFUSOR_KEY);if(TRAIN_DIFFUSORS.includes(v)) document.getElementById('trainDiffusor').value=v;}catch(e){}
+}
 async function initTrainDevice(){
   const el=document.getElementById('trainDevice');
   let saved=null;
@@ -2507,6 +2667,7 @@ async function initTrainDevice(){
 }
 function saveTrainPoint(){
   if(!isMeasuring||!lastFrameSnapshot){showError('Erst Messung starten – Datenpunkt braucht einen Live-Frame.');return;}
+  if(camStall.active){showError(CAMERA_STALL_MSG);return;} // v3.4.33
   if(exposureStatus(hardwareSettings).placeholder){showError(EXPOSURE_PLACEHOLDER_MSG);return;} // v3.4.27, s. applyCalibration
   if(!settleTimer.settled){showError(SETTLE_WAIT_MSG);return;} // v3.4.18, s. applyCalibration
   if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. applyCalibration
@@ -2516,6 +2677,10 @@ function saveTrainPoint(){
   if(profileSwitchPending){showError(PROFILE_SWITCH_WAIT_MSG);return;}
   const device=(document.getElementById('trainDevice').value||'').trim();
   if(!device){showError('Gerät/Handy-Modell angeben – wichtig, wenn mehrere Personen Daten beisteuern (unterschiedliche Kamerasensoren!).');return;}
+  // v3.4.33: Pflichtfeld. Jeder Diffusor schwaecht das Licht um einen eigenen Faktor -
+  // ohne die Angabe mischt ein gepoolter Datensatz verschiedene Skalen.
+  const diffusor=document.getElementById('trainDiffusor').value||'';
+  if(!TRAIN_DIFFUSORS.includes(diffusor)){showError('Diffusor auswählen – ohne die Angabe lassen sich Messungen später nicht vergleichen.');return;}
   const ref=parseFloat(document.getElementById('trainRefPPFD').value);
   if(!Number.isFinite(ref)||ref<0){showError('Gültigen Referenz-PPFD vom PAR-Meter eingeben.');return;}
   if(lastFrameSnapshot.clipLevel==='critical'){showError('Frame ist übersteuert – als Trainingsdatenpunkt unbrauchbar.');return;}
@@ -2527,10 +2692,11 @@ function saveTrainPoint(){
   // ueber so viele Frames ist - Punkte ohne das Feld sind Einzelbilder.
   const rc=calibRawCheck();
   if(rc.error){showError(rc.error);return;}
-  try{localStorage.setItem(TRAINDEVICE_KEY,device);}catch(e){}
+  try{localStorage.setItem(TRAINDEVICE_KEY,device);localStorage.setItem(TRAINDIFFUSOR_KEY,diffusor);}catch(e){}
   const point={
     timestamp:new Date().toISOString(),
     geraet:device,
+    appVersion:appVersion(),diffusor:diffusor, // v3.4.33
     referenzPPFD:ref,
     notiz:(document.getElementById('trainNote').value||'').replace(/[,\n\r]/g,';'),
     kamera:cameraFacing,
@@ -2553,7 +2719,7 @@ function exportTrainCSV(){
   // nicht - csvField() schreibt dafuer ein leeres Feld, der Export bleibt also
   // rueckwaertskompatibel. Leere sessionId in der Auswertung heisst
   // "Gruppe unbekannt", nicht "eigene Gruppe".
-  const cols=['timestamp','geraet','sessionId','referenzPPFD','notiz','kamera','avgR_gamma','avgG_gamma','avgB_gamma','avgR_lin','avgG_lin','avgB_lin','yMean_gamma','yMean_lin','exposureTime','iso','gainMultiplier','hardwareMode','fallbackMode','belichtungGemeldet','isoGemeldet','isoGesteuert','rawPPFDUncalibrated','rawPPFDFrame','rawFenster','lichtquelle','clipLevel','linearization','blackLevelLin','calibSteigung','calibOffset','calibPunkte','calibProfil','calibGeltung','calibIsoModell','calibSchwarzwertFaktor','isoModell','calibBereich','calibSpanLo','calibSpanHi','signalLevel','lichtquelleModus','profilFaktor','profilUnsicherheit','uniformityCV','qualityQ','qClip','qUniformity','qSignal','qStability','temporalCV','uRel','uSys','uRand','uCal','uProfile','uTemporal','uNoise'];
+  const cols=['timestamp','geraet','sessionId','referenzPPFD','notiz','kamera','avgR_gamma','avgG_gamma','avgB_gamma','avgR_lin','avgG_lin','avgB_lin','yMean_gamma','yMean_lin','exposureTime','iso','gainMultiplier','hardwareMode','fallbackMode','belichtungGemeldet','isoGemeldet','isoGesteuert','rawPPFDUncalibrated','rawPPFDFrame','rawFenster','lichtquelle','clipLevel','linearization','blackLevelLin','calibSteigung','calibOffset','calibPunkte','calibProfil','calibGeltung','calibIsoModell','calibSchwarzwertFaktor','isoModell','calibBereich','calibSpanLo','calibSpanHi','signalLevel','lichtquelleModus','profilFaktor','profilUnsicherheit','uniformityCV','qualityQ','qClip','qUniformity','qSignal','qStability','temporalCV','uRel','uSys','uRand','uCal','uProfile','uTemporal','uNoise','appVersion','diffusor','rechenProfil'];
   // v3.4.3: Spaltenumbenennung nur in der KOPFZEILE - die Snapshot-Schluessel
   // bleiben unveraendert, damit vor v3.4.3 gespeicherte Datenpunkte weiter
   // korrekt exportiert werden. 'uRel_k1' macht explizit, dass die exportierten
@@ -2748,7 +2914,7 @@ function beginMeasurementChain(){
   diag('ergebnis',{versuch:exposureRetry.n,modus:hs.constraintsApplied?'manuell':'software',rueckfall:hs.fallbackMode||null,
     belichtung_s:hs.exposureTime,iso:hs.iso,belichtungGemeldet:hs.exposureReported,
     isoGemeldet:hs.isoReported,isoGesteuert:hs.isoControlled,rampe:hs.exposureTuneTrail??null,
-    rampeY:hs.exposureTuneY??null,beleg:hs.exposureTuneRampVerified??null}); // v3.4.29; versuch: v3.4.31, 0 = Start
+    rampeKanal:hs.exposureTuneY??null,beleg:hs.exposureTuneRampVerified??null}); // v3.4.29; versuch: v3.4.31, 0 = Start
   const mode=(hs.constraintsApplied?'Manuell':(hs.fallbackMode?'Software':'Auto'))+(hs.fallbackMode?` (${hs.fallbackMode})`:'');
   document.getElementById('deviceInfo').textContent=`Gerät: ${hs.deviceLabel} · ${mode} · ${hs.frameRate?.toFixed(0)||'?'} fps`;
   document.getElementById('hardwareVal').textContent=mode;
@@ -2763,6 +2929,7 @@ function beginMeasurementChain(){
   kalman.r=hs.constraintsApplied?2.5:8.0;
   kalman.reset();
   settleTimer.reset();gainController.reset();appFSM.reset();temporalStats.reset();ppfdMedian.reset();acceptedStreak=0;calibRawMedian.reset();
+  resetCameraStall();
   lastQuality=null;lastUncertainty=null;
   lastFlickerResult={isFlickering:false,modulation:"0.0",freq:"N/A"};flickerResultFresh=false;
   clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
@@ -2796,7 +2963,7 @@ async function retryManualExposure(){
   hardwareSettings=hs;
   beginMeasurementChain();
   if(hs.constraintsApplied) showError('Belichtung eingestellt – die App misst jetzt im Manuell-Modus.');
-  else if(exposureRetriesLeft()===0) showError('Belichtung ließ sich auch nach '+max+' Neuversuchen nicht einstellen – angezeigt wird nur ein Platzhalter. Kamera im Licht neu starten.');
+  else if(exposureRetriesLeft()===0) showError('Belichtung ließ sich auch nach '+max+' Neuversuchen nicht einstellen – es gibt keinen Messwert, nur den Platzhalter „–––“. Kamera im Licht neu starten.');
 }
 
 function stopCamera(){
@@ -2805,7 +2972,7 @@ function stopCamera(){
   isMeasuring=false;
   releaseWakeLock();
   clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
-  blackFrameCount=0;blackHintShown=false;resetExposureRetry();
+  blackFrameCount=0;blackHintShown=false;resetExposureRetry();resetCameraStall();
   if(animationFrameId){cancelAnimationFrame(animationFrameId);animationFrameId=null;}
   if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}
   if(video.srcObject) video.srcObject=null;
@@ -3030,10 +3197,10 @@ function processLoop(timestamp){
   // oft transient und erholt sich), erst eine Serie beendet die Messung mit
   // einer klaren Meldung. Der Zaehler laeuft nur ueber AUFEINANDERFOLGENDE
   // Fehler, ein erholter Frame setzt ihn zurueck.
-  let frame;
+  let frame,imageData;
   try{
     ctx.drawImage(video,0,0,PROC_W,PROC_H);
-    const imageData=ctx.getImageData(0,0,PROC_W,PROC_H);
+    imageData=ctx.getImageData(0,0,PROC_W,PROC_H);
     frame=analyzeFrame(imageData.data,PROC_W,PROC_H,pixelStep,gammaLUT,blackLevelRGB);
     canvasFailStreak=0;
   }catch(err){
@@ -3048,6 +3215,13 @@ function processLoop(timestamp){
     animationFrameId=requestAnimationFrame(processLoop);
     return;
   }
+  // v3.4.33: Steht das Kamerabild (oder laeuft es gerade erst wieder an), gibt es keinen Messwert.
+  const steht=cameraStalled(imageData.data);
+  if(steht) camStall.weiterSeit=null; else if(camStall.active) camStall.weiterSeit??=performance.now();
+  if(steht||(camStall.active&&performance.now()-camStall.weiterSeit<CAMERA_STALL_RESUME_MS)){
+    showCameraStall();animationFrameId=requestAnimationFrame(processLoop);return;
+  }
+  if(camStall.active) endCameraStall();
   const avgR_lin=frame.avgR_lin,avgG_lin=frame.avgG_lin,avgB_lin=frame.avgB_lin;
   const yMean_lin=frame.yMean_lin;
   const avgR_gamma=frame.avgR_gamma,avgG_gamma=frame.avgG_gamma,avgB_gamma=frame.avgB_gamma;
@@ -3068,14 +3242,15 @@ function processLoop(timestamp){
     }
   }else{blackFrameCount=0;}
 
-  if(exposureRetryDue(yMean_gamma)){
+  if(exposureRetryDue(Math.max(avgR_gamma,avgG_gamma,avgB_gamma))){
     retryManualExposure().catch(e=>console.warn('[PPFD] Neuversuch:',e));
     animationFrameId=requestAnimationFrame(processLoop);
     return;
   }
 
 
-  const signalStatus=classifySignal(yMean_lin);
+  const signalLin=sensorSignalLin(avgR_lin,avgG_lin,avgB_lin);
+  const signalStatus=classifySignal(signalLin);
   currentSignalLevel=signalStatus.level;
   if(signalStatus.level==='ok') blackHintShown=false;
   document.getElementById('signalVal').textContent=signalStatus.label;
@@ -3089,7 +3264,7 @@ function processLoop(timestamp){
   lastQuality=computeQuality({
     clipRatio:sampledPixels>0?clippingPixels/sampledPixels:0,
     uniformityCV:frame.uniformity.cv,
-    yMeanLin:yMean_lin,
+    yMeanLin:yMean_lin,signalLin:signalLin,
     temporalCV:temporalStats.cv()
   });
   document.getElementById('reliabilityVal').textContent=(lastQuality.q*100).toFixed(0)+'%';
@@ -3098,7 +3273,7 @@ function processLoop(timestamp){
 
   lastUncertainty=computeUncertainty({
     calibrated:customCalibFactor!==null,
-    profileU:LIGHT_PROFILES[currentLightSourceName]?.u ?? 0.15,
+    profileU:profileUncertainty(currentLightSourceName),
     autoMode:manualLightKey==='AUTO',
     temporalCV:temporalStats.cv(),
     yMeanLin:yMean_lin
@@ -3181,8 +3356,10 @@ function processLoop(timestamp){
     }else{
       const lightResult=lightDetector.detect(avgR_gamma,avgG_gamma,avgB_gamma);
       // v3.4.27: Wechselt die Auto-Erkennung das Profil, aendert sich der Rohwert.
-      if(lightResult.id!==currentLightSourceName||lightResult.factor!==currentFactor) calibRawMedian.reset();
-      currentFactor=lightResult.factor;currentLightSourceName=lightResult.id;
+      // v3.4.33: Faktor des Profils, mit dem gerechnet wird (s. calcProfileKey).
+      const calcFactor=LIGHT_PROFILES[calcProfileKey(lightResult.id,lightResult.nearest)]?.factor??UNKNOWN_PROFILE.factor;
+      if(lightResult.id!==currentLightSourceName||calcFactor!==currentFactor) calibRawMedian.reset();
+      currentFactor=calcFactor;currentLightSourceName=lightResult.id;detectedNearest=lightResult.nearest;
       document.getElementById('lightSourceVal').textContent=lightResult.name;
       document.getElementById('spectralFactorVal').textContent='×'+currentFactor.toFixed(4);
       document.getElementById('confVal').textContent=(lightResult.conf*100).toFixed(0)+'%';
@@ -3194,14 +3371,22 @@ function processLoop(timestamp){
     const fv=document.getElementById('flickerVal');
     if(!flickerReliable){fv.textContent='CPU-Limit';fv.style.color='var(--muted)';fe.style.display='none';lastFlickerResult.isFlickering=false;}
     else if(yMean_gamma<20){fv.textContent='Zu dunkel';fv.style.color='var(--muted)';fe.style.display='none';lastFlickerResult.isFlickering=false;}
-    else if(pixelStep!==4){fv.textContent='Pausiert (8×)';fv.style.color='var(--muted)';fe.style.display='none';lastFlickerResult.isFlickering=false;}
     else{
-      lastFlickerResult=flickerDetector.detectFrame(frame,nominalFps);
+      // v3.4.33: Bis v3.4.32 pausierte die Pruefung bei Pixel-Step 8 - in der
+      // Simulation 60-65 % der Zeit, in 8 von 12 Aufnahmen der Protokolle -, und eine
+      // echte Warnung verschwand dabei. Einfach mit Step 8 zu pruefen geht nicht:
+      // Zeilen- und Spaltenprofil gibt es nur bei Step 4 (bei 8 steht ueberall der
+      // Bildmittelwert). Wuerden die Spalten bei 8 mitgezaehlt, bliebe jede zweite
+      // leer und bekaeme den Mittelwert - bei einem Randabfall waeren das Streifen, die
+      // es nicht gibt. Deshalb einmal je Sekunde dasselbe Bild mit Step 4 auswerten; der
+      // Messwert kommt weiter aus 'frame'.
+      const flickerFrame=pixelStep===4?frame:analyzeFrame(imageData.data,PROC_W,PROC_H,4,gammaLUT,blackLevelRGB);
+      lastFlickerResult=flickerDetector.detectFrame(flickerFrame,nominalFps);
       if(lastFlickerResult.isFlickering){fe.style.display='block';fe.textContent=`⚠️ FLICKER: ${lastFlickerResult.modulation}% Modulation (${lastFlickerResult.freq})`;fv.textContent='WARNUNG';fv.style.color='var(--amber)';}
       else{fe.style.display='none';fv.textContent='Stabil';fv.style.color='var(--green)';}
     }
     // v3.4.5: Jeder Zweig oben hat lastFlickerResult entschieden - auch die
-    // Pausen-Zweige ("CPU-Limit", "Zu dunkel", "Pausiert (8x)"), die bewusst
+    // Pausen-Zweige ("CPU-Limit", "Zu dunkel"), die bewusst
     // auf false setzen. Alle sind ein gueltiges neues Ergebnis, der
     // Akkumulator soll also in jedem Fall genau EINEN Schritt machen.
     flickerResultFresh=true;
@@ -3214,7 +3399,8 @@ function processLoop(timestamp){
   const calibConstant=getDynamicCalibrationConstant(hardwareSettings?.iso||ISO,hardwareSettings?.exposureTime||EXPOSURE_TIME);
   const hSensor_lux=(yMean_lin*APERTURE_SQ)/(effectiveISO*(hardwareSettings?.exposureTime||EXPOSURE_TIME));
   const lux=hSensor_lux*calibConstant*gainMultiplier;
-  const parVal=calculatePARFromLinear(avgR_lin,avgG_lin,avgB_lin,currentLightSourceName);
+  const calcProfile=calcProfileKey(currentLightSourceName,detectedNearest); // v3.4.33
+  const parVal=calculatePARFromLinear(avgR_lin,avgG_lin,avgB_lin,calcProfile);
   const hSensor_par=(parVal*APERTURE_SQ)/(effectiveISO*(hardwareSettings?.exposureTime||EXPOSURE_TIME));
   let rawPPFD=hSensor_par*calibConstant*currentFactor*gainMultiplier;
   currentRawPPFDUncalibrated=rawPPFD;
@@ -3288,7 +3474,8 @@ function processLoop(timestamp){
     signalLevel:signalStatus.level,
     lichtquelleModus:manualLightKey!=='AUTO'?'manuell':'auto',
     profilFaktor:currentFactor,
-    profilUnsicherheit:(LIGHT_PROFILES[currentLightSourceName]?.u ?? null),
+    profilUnsicherheit:profileUncertainty(currentLightSourceName),
+    rechenProfil:calcProfile, // v3.4.33: weicht nur bei alten Auto-Kalibrierungen von 'lichtquelle' ab
     uniformityCV:frame.uniformity.cv,
     qualityQ:lastQuality?.q ?? null,
     qClip:lastQuality?.qClip ?? null,
@@ -3331,11 +3518,13 @@ function processLoop(timestamp){
   const state=appFSM.update(settleStatus.isWarmedUp,lastFlickerResult.isFlickering,isClipping,smoothedFps,flickerResultFresh);
   flickerResultFresh=false; // verbraucht - bis zum naechsten 1-Hz-Block ruht der Flicker-Akkumulator
 
+  // v3.4.33: Auch der Platzhalter (s. exposureStatus) zeigt keine Zahl mehr. Blass und mit
+  // Abzeichen stand dort bisher ein Wert, der dem Licht nicht folgt.
   // v3.4.27: Wird der Kalman vom ersten Frame an gehalten (Q-Gate von Beginn an
   // zu), gibt es noch keinen Messwert - kalman.x steht dann auf dem Startwert 0.
   // Bisher erschien das als gehaltene "0.0", obwohl nie etwas gemessen wurde.
   const hasValue=kalman.seeded;
-  document.getElementById('ppfdVal').textContent=settleStatus.isWarmedUp?(isClipping?'———':(!hasValue?'–––':(displayPPFD<10?displayPPFD.toFixed(1):Math.round(displayPPFD)))):'–––';
+  document.getElementById('ppfdVal').textContent=settleStatus.isWarmedUp?(isClipping?'———':((!hasValue||expStat.placeholder)?'–––':(displayPPFD<10?displayPPFD.toFixed(1):Math.round(displayPPFD)))):'–––';
   if(settleStatus.isWarmedUp&&!isClipping){
     const dli12=(displayPPFD*12*3600/1e6).toFixed(1);
     const dli18=(displayPPFD*18*3600/1e6).toFixed(1);
@@ -3365,6 +3554,7 @@ function processLoop(timestamp){
     // trauen", und "ausserhalb des kalibrierten Bereichs" gehoert genau dorthin.
     document.getElementById('uncertaintyVal').textContent=uText
       +(customCalibFactor===null?' · unkalibriert':'')
+      +(currentLightSourceName==='UNKNOWN'&&detectedNearest&&!expStat.placeholder?' · Lichtquelle unbekannt (Profil wählen)':'')
       +(isoLegacyAffects?' · Altkalibrierung: bei ISO '+Math.round(effectiveISO)+' '+pctSigned(isoShift)+' (neu kalibrieren)':'')
       +(Math.abs(blShift-1)>BL_SHIFT_NOTICE?' · Schwarzwert seit Kalibrierung geändert'+(Number.isFinite(blShift)?': '+pctSigned(blShift):'')+' (neu kalibrieren)':'')
       +(qGateOpen?'':' · gehalten: '+Q_WEAKEST_LABELS[lastQuality.gateWeakest])
@@ -3375,7 +3565,7 @@ function processLoop(timestamp){
     document.getElementById('uncertaintyVal').textContent='–';
     setCalibRangeLine('');
   }
-  document.getElementById('luxVal').textContent=Math.round(lux);
+  document.getElementById('luxVal').textContent=expStat.placeholder?'–':Math.round(lux);
   document.getElementById('yMeanVal').textContent=yMean_gamma.toFixed(1);
 
   const badgeEl=document.getElementById('zoneBadge');
@@ -3461,6 +3651,7 @@ document.getElementById('deviceInfo').textContent='Gerät: '+(navigator.userAgen
 updateCameraToggleLabel();
 updateTrainCount();
 initTrainDevice();
+initTrainDiffusor();
 migrateCalibrationStorage();
 initLightSourceSelect();
 updateBlackLevelNote();

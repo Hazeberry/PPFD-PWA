@@ -6,7 +6,7 @@ Die Fake-Kamera stammt aus Chromium. Sie läuft ausschließlich im Testbrowser u
 
 ## 1. Node-Tests
 
-Alle Harnesses laufen ohne Browser. `test_properties.js` und `test_model.js` brauchen `fast-check` (`npm install`), die übrigen sechs keine Abhängigkeit (`npm run test:nodeps`). Im Stand von v3.4.31: 8 Suites, 416 Tests.
+Alle Harnesses laufen ohne Browser. `test_properties.js` und `test_model.js` brauchen `fast-check` (`npm install`), die übrigen sechs keine Abhängigkeit (`npm run test:nodeps`). Im Stand von v3.4.33: 8 Suites, 444 Tests.
 
 ## 2. Browserlauf in Chromium
 
@@ -72,7 +72,7 @@ await context.addInitScript(() => {
 });
 ```
 
-Erwartet: Hardware-Modus „Software (no-manual-control)“, Abzeichen „Nur Platzhalter – keine Messung“, in der Unsicherheitszeile „Keine Messung: …“, Kalibrieren abgelehnt (Meldung im Toast, kein Eintrag `ppfd_calib…` in `localStorage`).
+Erwartet: Hardware-Modus „Software (no-manual-control)“, Abzeichen „Nur Platzhalter – keine Messung“, „–––“ statt einer Zahl (seit v3.4.33), in der Unsicherheitszeile „Keine Messung: …“, Kalibrieren abgelehnt (Meldung im Toast, kein Eintrag `ppfd_calib…` in `localStorage`).
 
 ### Start im Dunkeln (abgedeckte Linse, seit v3.4.31)
 

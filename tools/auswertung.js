@@ -156,7 +156,7 @@ function prepareRows(records){
     const sum=(R??0)+(G??0)+(B??0);
     return {
       zeile:i+2, sessionId:text(r.sessionId).trim()||null, geraet:text(r.geraet).trim(),
-      kamera:text(r.kamera), lichtquelle:text(r.lichtquelle), autoModus:istAutoModus(r),
+      kamera:text(r.kamera), lichtquelle:text(r.lichtquelle), diffusor:text(r.diffusor).trim(), autoModus:istAutoModus(r),
       ref, raw:rawBasis, rawExport:raw, slope, offset, calibrated, shown,
       isoUmgerechnet:Math.abs(shift-1)>1e-9, basisUnklar, gainHerausgerechnet:Math.abs(g-1)>1e-9,
       uRelK1:num(r.uRel_k1??r.uRel),
@@ -292,7 +292,8 @@ function analyse(records,{folds=5,geraet=null}={}){
   const res={zeilen:rows.length, autoAusgeschlossen:gesamt-rows.length, ohneSession:rows.filter(x=>!x.sessionId).length,
     sitzungen:sessions.size, geraete, filterGeraet:geraet, abdeckung:coverage(rows), modelle:null, gegenprobe:null,
     isoUmgerechnet:rows.filter(x=>x.isoUmgerechnet).length, basisUnklar:rows.filter(x=>x.basisUnklar).length,
-    gainHerausgerechnet:rows.filter(x=>x.gainHerausgerechnet).length};
+    gainHerausgerechnet:rows.filter(x=>x.gainHerausgerechnet).length,
+    diffusoren:rows.reduce((o,x)=>{const d=x.diffusor||'ohne Angabe';o[d]=(o[d]||0)+1;return o;},{})}; // Spalte seit v3.4.33
 
   // Modellvergleich: nur Punkte mit Sitzung und gueltigem Verhaeltnis.
   const cv=rows.filter(x=>x.sessionId&&x.logRatio!==null&&x.r!==null&&x.raw>0&&!x.basisUnklar);
@@ -339,6 +340,9 @@ function formatReport(res){
   if(res.isoUmgerechnet) L.push(`${res.isoUmgerechnet} Punkte aus der alten ISO-Kurve (vor v3.4.22, ISO 401-1599) auf die aktuelle Rohwert-Basis umgerechnet.`);
   if(res.basisUnklar) L.push(`${res.basisUnklar} Punkte bei ISO 401-1599 ohne feststellbare Rohwert-Basis (gespeichert mit v3.4.22-26 oder mit einer noch nicht aktualisierten älteren Version; bis 8 % Unterschied) - im Modellvergleich nicht verwendet.`);
   if(res.gainHerausgerechnet) L.push(`${res.gainHerausgerechnet} Punkte mit Software-Gain ≠ 1,00×: der Regler-Faktor wurde aus dem Rohwert herausgerechnet.`);
+  const diff=Object.entries(res.diffusoren);
+  L.push('Diffusoren: '+diff.map(([d,n])=>`${d} (${n})`).join(', '));
+  if(diff.length>1) L.push('⚠ Verschiedene oder unbekannte Diffusoren gemischt: Jeder schwächt das Licht um einen eigenen Faktor, ein gemeinsamer Korrekturfaktor gilt dann für keinen genau.');
   L.push('Die ehrliche Stichprobengröße ist die Zahl der SITZUNGEN, nicht der Punkte:');
   L.push('Punkte derselben Sitzung teilen Diffusor-Aufbau und Haltung und sind nicht unabhängig.');
   if(res.sitzungen<5) L.push('⚠ Unter 5 Sitzungen ist alles Folgende nur eine Tendenz.');

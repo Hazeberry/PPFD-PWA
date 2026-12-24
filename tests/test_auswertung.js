@@ -114,6 +114,18 @@ function sitzungen({n,pro=6,versatzSd,rauschSd,chromaEffekt=0,seed=1}){
   return recs;
 }
 
+t('v3.4.33: Export fuehrt App-Version und Diffusor, der Bericht warnt bei gemischten Diffusoren', ()=>{
+  const csv=exportViaApp([punkt({sessionId:'a',appVersion:'3.4.33',diffusor:'papier-1'}),punkt({sessionId:'b',appVersion:'3.4.33',diffusor:'kosinus-korrektor'}),punkt({sessionId:'c'})]);
+  const {header,records}=A.parseCSV(csv);
+  for(const c of ['appVersion','diffusor','rechenProfil']) assert.ok(header.includes(c),'Spalte fehlt: '+c);
+  assert.strictEqual(A.text(records[0].appVersion),'3.4.33');
+  assert.strictEqual(A.text(records[2].diffusor),'','alter Punkt ohne Angabe');
+  const txt=A.formatReport(A.analyse(records));
+  assert.ok(/Diffusoren: papier-1 \(1\), kosinus-korrektor \(1\), ohne Angabe \(1\)/.test(txt),txt);
+  assert.ok(/Diffusoren gemischt/.test(txt));
+  assert.ok(!/gemischt/.test(A.formatReport(A.analyse(records.slice(0,1)))),'warnt bei nur einem Diffusor');
+});
+
 t('Gegenprobe zeigt Selbsttaeuschung: ungruppiert sieht es viel besser aus', ()=>{
   // 4 Sitzungen, 4 Parameter: das Modell kann sich die Sitzungen merken.
   const res=A.analyse(sitzungen({n:4,pro:10,versatzSd:0.35,rauschSd:0.02,seed:3}),{folds:4});

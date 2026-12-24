@@ -423,7 +423,7 @@ t('Die Warnung steht in einem eigenen Element, nicht in der Unsicherheitszeile',
   const skript=html.match(/<script>([\s\S]*)<\/script>/)[1];
   assert.ok(/id="calibRangeVal"/.test(html),'Element fehlt');
   assert.ok(/setCalibRangeLine\(calibRangeSuffix\(lastRange\)\)/.test(skript),'nicht verdrahtet');
-  const uz=skript.match(/uncertaintyVal'\)\.textContent=uText[\s\S]{0,600}?;/)[0];
+  const uz=skript.match(/uncertaintyVal'\)\.textContent=uText[\s\S]{0,900}?;/)[0];
   assert.ok(!/calibRangeSuffix/.test(uz),'Warnung haengt weiter an der Unsicherheitszeile');
 });
 
@@ -456,6 +456,7 @@ function messlage(){
   document.getElementById('refPPFD').value='200';
   document.getElementById('trainRefPPFD').value='200';
   document.getElementById('trainDevice').value='TestPhone';
+  document.getElementById('trainDiffusor').value='papier-1';
   api.settleTimer.reset(); api.toastLast=null;
 }
 const einschwingen=()=>{for(let i=0;i<api.settleTimer.warmupFrames;i++) api.settleTimer.update();};

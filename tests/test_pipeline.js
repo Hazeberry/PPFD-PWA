@@ -14,7 +14,7 @@ if (!m) { console.error('FAIL: PURE-PIPELINE-Marker nicht gefunden'); process.ex
 const P = new Function(`"use strict";
 ${m[1]}
 return { srgbInverseEOTF, buildLinearLUT, Y_R, Y_G, Y_B, LIGHT_PROFILES,
-  SIGNAL_CRIT_LIN, SIGNAL_LOW_LIN, classifySignal, analyzeFrame,
+  SIGNAL_CRIT_LIN, SIGNAL_LOW_LIN, classifySignal, sensorSignalLin, UNKNOWN_PROFILE, DETECT_MIN_CONF, profileUncertainty, analyzeFrame,
   AdaptivePPFDKalmanFilter, LightSourceDetector, SpatialFlickerDetector,
   ClippingDetector, SettleTimer, AppStatusStateMachine,
   calculatePARFromLinear, ramp01, TemporalStats, computeQuality,
@@ -159,7 +159,7 @@ t('Senkrechte Streifen werden auch mit Randabfall erkannt (Hochformat)', () => {
   assert.ok(flickBild(bild).isFlickering, 'Streifen nicht erkannt');
 });
 t('Verdrahtung: Die Messschleife prueft beide Bildrichtungen; bei pixelStep 8 gibt es keine Streifen', () => {
-  assert.ok(/lastFlickerResult=flickerDetector\.detectFrame\(frame,/.test(html), 'detectFrame nicht verdrahtet');
+  assert.ok(/lastFlickerResult=flickerDetector\.detectFrame\(flickerFrame,/.test(html), 'detectFrame nicht verdrahtet');
   const f8 = P.analyzeFrame(makeFrame((x, y) => { const v = ((x / 40) | 0) % 2 ? 60 : 200; return [v, v, v]; }), W, H, 8, LUT);
   assert.ok(!flick.detectFrame(f8, 30).isFlickering);
 });
@@ -237,6 +237,69 @@ t('Festgelegtes Profil (lock) behaelt die ehrliche Konfidenz des gehaltenen Prof
   const r = d.detect(...rgbVon('WHITE_FLUO'));
   assert.strictEqual(r.id, 'SUNLIGHT');
   assert.ok(r.conf < 0.9, 'fixiert, aber conf=' + r.conf.toFixed(3) + ' stammt vom abgelehnten Kandidaten');
+});
+
+console.log('== Lichtquelle "Unbekannt" (v3.4.33) ==');
+const fremd = { 'A20s 99/42/0,7': [99, 42, 0.7], Blau: [10, 20, 200], Blurple: [200, 20, 200], Rot: [220, 20, 10] };
+t('REGRESSION: Farben ohne passendes Profil sind "Unbekannt" - mit neutralem Faktor und u=0,15', () => {
+  for (const [name, rgb] of Object.entries(fremd)) {
+    const r = new P.LightSourceDetector().detect(...rgb);
+    assert.strictEqual(r.id, 'UNKNOWN', name + ' -> ' + r.id);
+    assert.strictEqual(r.name, 'Unbekannt');
+    assert.strictEqual(r.factor, 0.0185);
+    assert.ok(r.conf < P.DETECT_MIN_CONF, name + ': ' + r.conf);
+    assert.strictEqual(P.profileUncertainty(r.id), 0.15);
+  }
+  // Das frueher gemeldete Profil bleibt fuer alte Auto-Kalibrierungen bekannt.
+  assert.strictEqual(new P.LightSourceDetector().detect(99, 42, 0.7).nearest, 'SODIUM_HPS');
+});
+t('Bekannte Farben bleiben erkannt: Profile selbst, A17 (102/85/68), HPS mit Abweichung', () => {
+  for (const id of ['SUNLIGHT', 'SODIUM_HPS', 'WHITE_FLUO']) assert.strictEqual(new P.LightSourceDetector().detect(...rgbVon(id)).id, id);
+  assert.strictEqual(new P.LightSourceDetector().detect(102, 85, 68).id, 'SUNLIGHT');
+  assert.strictEqual(new P.LightSourceDetector().detect(178, 115, 15).id, 'SODIUM_HPS');
+});
+t('Wechsel zu und von "Unbekannt" ist so traege wie ein Profilwechsel; lock haelt ihn', () => {
+  const d = eingeschwungen('SUNLIGHT'), blau = fremd.Blau;
+  assert.deepStrictEqual([1, 2, 3].map(() => d.detect(...blau).id), ['SUNLIGHT', 'SUNLIGHT', 'UNKNOWN']);
+  assert.deepStrictEqual([1, 2, 3].map(() => d.detect(...rgbVon('SUNLIGHT')).id), ['UNKNOWN', 'UNKNOWN', 'SUNLIGHT']);
+  const f = new P.LightSourceDetector(); f.detect(...blau); f.lock();
+  const r = f.detect(...rgbVon('SUNLIGHT'));
+  assert.strictEqual(r.id, 'UNKNOWN'); assert.strictEqual(r.name, 'Unbekannt (fixiert)');
+  assert.ok(r.conf < 0.5, 'fixiert mit erfundener Konfidenz: ' + r.conf);
+  f.unlock(); assert.strictEqual(f.detect(...rgbVon('SUNLIGHT')).id, 'SUNLIGHT');
+});
+t('"Zu dunkel" bleibt davon getrennt und nennt kein naechstes Profil', () => {
+  const r = new P.LightSourceDetector().detect(3, 3, 3);
+  assert.strictEqual(r.name, 'Zu dunkel'); assert.strictEqual(r.nearest, null);
+});
+t('Herleitung im Code: u=0,15 aus der Spanne der Profil-Tabelle, Schwelle = halber Abstand Sonne-HPS', () => {
+  const wert = (rgb, id, f) => P.calculatePARFromLinear(...rgb, id) * f;
+  let lo = 1, hi = 1;
+  const a20s = [99, 42, 0.7].map(v => P.srgbInverseEOTF(v / 255));
+  for (const [rgb, ohneHps] of [[[0, 0, 1], true], [[1, 0.05, 1], true], [[1, 0, 0], false], [a20s, false]]) {
+    for (const [id, p] of Object.entries(P.LIGHT_PROFILES)) {
+      if (ohneHps && id === 'SODIUM_HPS') continue;
+      const q = wert(rgb, id, p.factor) / wert(rgb, 'UNKNOWN', P.UNKNOWN_PROFILE.factor);
+      lo = Math.min(lo, q); hi = Math.max(hi, q);
+    }
+  }
+  approx(lo, 0.757, 0.005, 'untere Grenze'); approx(hi, 1.27, 0.005, 'obere Grenze');
+  approx((hi - lo) / 2 / Math.sqrt(3), P.UNKNOWN_PROFILE.u, 0.005, 'u');
+  approx((1 - P.DETECT_MIN_CONF) / 5, abstand('SUNLIGHT', 'SODIUM_HPS') / 2, 0.005, 'Schwelle');
+});
+t('"Unbekannt" ist nicht waehlbar und kein Ziel der Erkennung', () => {
+  assert.ok(!('UNKNOWN' in P.LIGHT_PROFILES));
+});
+t('Blau, Blurple: Zahlenwert wie bis v3.4.32 (dort "Sonnenlicht")', () => {
+  for (const rgb of [[0, 0, 1], [1, 0.05, 1]]) assert.strictEqual(
+    P.calculatePARFromLinear(...rgb, 'UNKNOWN') * P.UNKNOWN_PROFILE.factor, P.calculatePARFromLinear(...rgb, 'SUNLIGHT') * P.LIGHT_PROFILES.SUNLIGHT.factor);
+});
+t('Signal zaehlt den hellsten Farbkanal: gut belichtetes Blau ist nicht "zu dunkel", Weiss unveraendert', () => {
+  assert.strictEqual(P.classifySignal(P.sensorSignalLin(0, 0, 0.03)).level, 'ok');
+  assert.strictEqual(P.classifySignal(0.0722 * 0.03).level, 'critical', 'Testaufbau: nach Augenhelligkeit waere es zu dunkel');
+  const o = { clipRatio: 0, uniformityCV: 0, temporalCV: 0, yMeanLin: 0.02 };
+  assert.strictEqual(P.computeQuality(o).qSignal, P.computeQuality({ ...o, signalLin: 0.02 }).qSignal);
+  assert.strictEqual(P.computeQuality({ ...o, yMeanLin: 0.0072, signalLin: 0.1 }).qSignal, 1);
 });
 
 console.log('== Kalibrier-Geltungsbereich (v3.4.10) ==');
@@ -799,9 +862,9 @@ t('Langer Flicker leuchtet nicht ewig nach (Deckel begrenzt das Loeschen)', () =
   assert.strictEqual(s.id, 'STABLE', 'nach ' + fsm.CAPS.flicker + ' sauberen Sekunden erwartet');
 });
 
-t('Pausierte Erkennung (Pixel-Step 8x) laesst die Warnung abklingen', () => {
-  // Die Pausen-Zweige setzen isFlickering=false und melden das als frisches
-  // Ergebnis - genau der Fall aus dem Feld-Screenshot.
+t('Ausgesetzte Erkennung (CPU-Limit, zu dunkel) laesst die Warnung abklingen', () => {
+  // Diese Zweige setzen isFlickering=false und melden das als frisches Ergebnis.
+  // Bei Pixel-Step 8 wird seit v3.4.33 nicht mehr ausgesetzt (test_messablauf.js).
   const fsm = warm(new P.AppStatusStateMachine());
   let s;
   for (let i = 0; i < 5; i++) s = sekunde(fsm, true);
@@ -1564,7 +1627,7 @@ t('Verdrahtung: gesetzt wird erst, wenn das Median-Fenster nur akzeptierte Frame
 });
 t('Verdrahtung: vor dem ersten gueltigen Wert keine Zahl (gehaltene 0.0 ohne Messung)', () => {
   assert.ok(/const hasValue=kalman\.seeded;/.test(html));
-  assert.ok(/isClipping\?'———':\(!hasValue\?'–––':/.test(html), 'Anzeige zeigt vor dem ersten Messwert eine Zahl');
+  assert.ok(/isClipping\?'———':\(\(!hasValue\|\|expStat\.placeholder\)\?'–––':/.test(html), 'Anzeige zeigt vor dem ersten Messwert oder beim Platzhalter eine Zahl');
 });
 
 console.log('== v3.4.27: Kalibrier-Fenster (Median und Spanne) ==');
@@ -1604,7 +1667,7 @@ t('Verdrahtung: kalibriert wird auf den Fenster-Median, nicht auf den Einzelfram
     assert.ok(a > 0, anfang + ' nicht gefunden');
     assert.ok(/calibRawMedian\.reset\(\);/.test(html.slice(a, html.indexOf('\n}', a))), anfang + ' verwirft das Fenster nicht');
   }
-  assert.ok(/lightResult\.factor!==currentFactor\) calibRawMedian\.reset\(\);/.test(html), 'Auto-Erkennung wechselt das Profil, ohne das Fenster zu verwerfen');
+  assert.ok(/calcFactor!==currentFactor\) calibRawMedian\.reset\(\);/.test(html), 'Auto-Erkennung wechselt das Profil, ohne das Fenster zu verwerfen');
 });
 
 console.log('== v3.4.28: Schwarzwert als Teil der Rohwert-Basis ==');
