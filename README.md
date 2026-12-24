@@ -44,7 +44,7 @@ Die App rechnet sauber — ob die Zahl stimmt, entscheidet sich aber vor allem d
 
 3. **Kosinus-Korrektor statt Papier.** Damit die Anzeige beim Neigen dem Verlauf der Tabelle folgt, muss der Diffusor eine definierte Kosinus-Charakteristik haben — genau dafür ist der [Lightray-Kosinuskorrektor](https://lightray.io/de/diffuser/) gebaut. Papier hat keine: Die Handykamera sieht nur einen begrenzten Winkel und wird zum Bildrand hin dunkler, Papier gleicht das nur teilweise aus. **Wenn es vorerst Papier sein muss, dann 2–3 Lagen, nicht eine** — durch ein einzelnes Blatt scheint die Lampe als heller Fleck durch, der Wert schwankt je nachdem, wo im Bild er landet, und fällt beim Kippen viel steiler ab als in der Tabelle. Mit Papier gemessene Werte sind gut für Vergleiche im selben Aufbau, für absolute Angaben aber nur grob. **Und auch mit Kosinus-Korrektor gilt: erst nach der Kalibrierung stimmt die Skala** (Bedienung, Schritt 3).
 4. **Lichtquelle manuell wählen.** Die Auto-Erkennung kennt nur Sonnenlicht, HPS und Leuchtstoff — eine weiße LED-Lampe zeigt sie als „Sonnenlicht" an. Der Faktor ist zufällig derselbe, die ausgewiesene Unsicherheit aber höher. Moderne Grow-LEDs mit Weißlicht-Basis gehören auf „Weiße LED".
-5. **Stillhalten, bis die Messqualität grün ist.** Die Anzeige wird geglättet und braucht nach jeder Bewegung einige Sekunden. Flackert die Lampe (*FLICKER_WARN*), schwankt der Wert stärker — länger halten.
+5. **Stillhalten, bis die Messqualität grün ist.** Die Anzeige wird geglättet und braucht nach jeder Bewegung einige Sekunden. Flackert die Lampe (*FLICKER_WARN*), schwankt der Wert stärker — länger halten. (Bis v3.4.31 erschien die Warnung auch ohne Flackern, sobald das Bild nur in der Mitte heller war als am Rand.)
 6. **Jedes Mal gleich messen.** Gleiche Höhe, gleiche Stelle, gleiches Papier.
 
 **Kontrollblick vor dem Ablesen:** *Hardware-Modus: Manuell* · *Clipping: OK* · *Signal: OK* · *Messqualität* grün (ab 85 %) · die große Zahl ist **nicht abgedunkelt** (abgedunkelt heißt: gehalten oder nur Platzhalter, das Abzeichen darunter nennt den Grund). Steht in der Debug-Zeile `clip↓ …`, hat die App eine Übersteuerung selbst korrigiert (siehe „Bekannte Grenzen", Punkt 4) — das ist in Ordnung.
@@ -75,7 +75,7 @@ Die App rechnet sauber — ob die Zahl stimmt, entscheidet sich aber vor allem d
 
   Der CSV-Export führt die Standardunsicherheit (k = 1) in der Spalte `uRel_k1`.
 - **Status-Checkliste** (✓/⚠ Übersteuerung, Gleichmäßigkeit, Signal, Stabilität) mit handlungsleitenden Hinweisen
-- **Robustheit:** Median-Vorfilter (N=5) + adaptiver Kalman (startet seit v3.4.27 beim ersten Messwert — vorher lief die Anzeige nach jedem Einschwingen ein bis zwei Sekunden lang von nahe 0 hoch), Kalibrierung auf den Median der letzten rund 30 Frames statt auf ein Einzelbild, Q-Gate gegen unrepräsentative Frames, Rolling-Shutter-Flickererkennung mit Periodizitäts-Check und Hysterese in Detektionen statt Frames, PWM-robuste Belichtungs-Verifikation, Warten auf neue Kamerabilder nach jedem Belichtungs-Befehl und bis zu drei automatische Neuversuche der Belichtungs-Einstellung (v3.4.31), stufenweises Herunterregeln bei dauerhaftem Übersteuern im Manuell-Modus, Watchdog-gehärteter Kamerastart, gegen Canvas-Fehler abgesicherte Messschleife, WakeLock, Trainingsdaten-CSV-Export (injektionssicher)
+- **Robustheit:** Median-Vorfilter (N=5) + adaptiver Kalman (startet seit v3.4.27 beim ersten Messwert — vorher lief die Anzeige nach jedem Einschwingen ein bis zwei Sekunden lang von nahe 0 hoch), Kalibrierung auf den Median der letzten rund 30 Frames statt auf ein Einzelbild, Q-Gate gegen unrepräsentative Frames, Rolling-Shutter-Flickererkennung über wiederholte Hell-dunkel-Wechsel (seit v3.4.32 in Zeilen und Spalten, also auch im Hochformat) und Hysterese in Detektionen statt Frames, PWM-robuste Belichtungs-Verifikation, Warten auf neue Kamerabilder nach jedem Belichtungs-Befehl und bis zu drei automatische Neuversuche der Belichtungs-Einstellung (v3.4.31), stufenweises Herunterregeln bei dauerhaftem Übersteuern im Manuell-Modus, Watchdog-gehärteter Kamerastart, gegen Canvas-Fehler abgesicherte Messschleife, WakeLock, Trainingsdaten-CSV-Export (injektionssicher)
 - **PWA:** `manifest.json` + `sw.js` (cache-first, versionierter Cache), Icons inkl. maskable. Der Service Worker räumt beim Update **nur eigene `ppfd-`-Caches** ab: Cache-Speicher gehört zur ganzen Herkunft, und auf GitHub Pages teilen sich alle Repos eines Kontos `<konto>.github.io` — bis v3.4.20 löschte jedes Update auch die Offline-Caches anderer Apps auf derselben Herkunft
 
 ## Bekannte Grenzen
@@ -180,7 +180,7 @@ Die Belichtungsgleichung braucht Belichtungszeit und ISO. Im **Manuell-Modus** s
 
 ### 7. Auf A17 und A20s hängt der Wert von der Belichtungszeit ab
 
-Bei gleichem Licht müsste die App immer dieselbe Zahl zeigen, egal wie lange sie belichtet. Die Aufzeichnungen vom 24.12.2026 (v3.4.30, weiße LED, 80-g/m²-Papier vor der Linse, Licht jeweils sehr wahrscheinlich unverändert) zeigen etwas anderes:
+Bei gleichem Licht müsste die App immer dieselbe Zahl zeigen, egal wie lange sie belichtet. Die Aufzeichnungen vom 24.12.2026 (v3.4.30, gewöhnliche LED-Glühbirne, 80-g/m²-Papier vor der Linse, Licht jeweils sehr wahrscheinlich unverändert) zeigen etwas anderes:
 
 | Belichtung | A17: Bildhelligkeit → Wert | A20s: Bildhelligkeit → Wert |
 |---|---|---|
@@ -197,7 +197,7 @@ Die App kehrt die sRGB-Kurve um, das Kamerabild folgt ihr auf diesen Handys aber
 
 **Was das heißt:** Welche Zahl richtig ist, lässt sich ohne Messgerät nicht sagen. Eine Kalibrierung gilt auf solchen Handys nur bei ähnlicher Helligkeit *und* gleicher Belichtungszeit (Debug-Zeile). Eine Lösung ist geplant (`HANDOFF.md`, Punkt 19).
 
-**Selbst prüfen, ohne Messgerät:** Im sonst dunklen Raum, Handy fest, mit zwei Lampen starten und den Wert notieren. Ohne Neustart nur Lampe A, dann nur Lampe B anlassen und beide Werte notieren; die Belichtung in der Debug-Zeile muss gleich bleiben. Rechnet die App richtig, ergeben A und B zusammen den ersten Wert. Ist es deutlich weniger, betrifft es dein Handy auch.
+**Selbst prüfen, ohne Messgerät:** Im sonst dunklen Raum, Handy fest, mit zwei Lampen starten und den Wert notieren. Ohne Neustart nur Lampe A, dann nur Lampe B anlassen und beide Werte notieren; die Belichtung in der Debug-Zeile muss gleich bleiben. Rechnet die App richtig, ergeben A und B zusammen den ersten Wert. Ist es deutlich weniger, betrifft es dein Handy auch. **Mit nur einer Lampe** geht es gröber über den Abstand: Handy genau unter die Lampe, bei 30 cm (bis zur Mitte der Glühbirne) starten, dann ohne Neustart auf 42 cm gehen. Dort ist es etwa halb so hell; zeigt die App nur rund ein Viertel, betrifft es dein Handy.
 
 ## Diagnose-Protokoll
 
@@ -244,7 +244,7 @@ Punkte ohne `sessionId` (vor v3.4.8 erfasst) zählen bei der Unsicherheit mit, i
 |---|---|
 | `index.html` | **Die komplette App** — bewusst single-file, kein Build-Step |
 | `manifest.json`, `sw.js`, `icon-*.png`, `apple-touch-icon.png` | PWA-Infrastruktur |
-| `tests/test_pipeline.js` | Node-Regressions-Harness, **192 Tests** gegen den extrahierten Pure-Pipeline-Block |
+| `tests/test_pipeline.js` | Node-Regressions-Harness, **197 Tests** gegen den extrahierten Pure-Pipeline-Block |
 | `tests/test_messablauf.js` | Ablauf-Harness, **69 Tests**: das echte Skript gegen simulierte Kamera, Frames und virtuelle Uhr — Kamerastart, Belichtungs-Tuning, Neuversuch, Einschwingen, Messschleife, Kalibrierung und Trainingspunkt als ganzer Ablauf |
 | `tests/test_calib_storage.js` | Integrations-Harness, **49 Tests** für Kalibrier-Storage, Canvas-/Flicker-/Gate-Verdrahtung, Zustands-Reset, Schleifen-Robustheit und die Sperre von Kalibrierung und Trainingspunkten während des Einschwingens |
 | `tests/test_exposure_budget.js` | **27 Tests** für das Zeitbudget von `tuneExposure`, die Belichtungs-Stufe bei Übersteuerung und den Neustart-Hinweis danach (simulierte Uhr) |
@@ -261,7 +261,7 @@ Punkte ohne `sessionId` (vor v3.4.8 erfasst) zählen bei der Unsicherheit mit, i
 ## Tests
 
 ```bash
-node tests/test_pipeline.js         # 192/192 erwartet (kein Browser nötig)
+node tests/test_pipeline.js         # 197/197 erwartet (kein Browser nötig)
 node tests/test_calib_storage.js    # 49/49 erwartet
 node tests/test_exposure_budget.js  # 27/27 erwartet
 node tests/test_sw_fallback.js      # 12/12 erwartet

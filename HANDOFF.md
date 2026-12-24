@@ -1,6 +1,6 @@
 # Handoff: offene Punkte
 
-Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.4.31**. CI läuft seit PR #27/#28 (`CI.md`).
+Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.4.32**. CI läuft seit PR #27/#28 (`CI.md`).
 
 Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und seit v3.4.28 auch, was davon inzwischen erledigt oder entschieden ist. Was behoben ist, steht in den PR-Beschreibungen und im README. Zeilennummern beziehen sich auf `index.html` zum Zeitpunkt des Schreibens und verschieben sich mit jeder Änderung – im Zweifel nach dem Funktionsnamen suchen.
 
@@ -22,11 +22,12 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 | 12 | Browser-Test liegt nicht im Repo | Werkzeug | **erledigt** (PR #27/#28) |
 | 13 | Falsche Zahl im Auto-Modus (Feldfall A20s) | Messfehler (groß) | **erledigt** (v3.4.31): Ursache gefunden, Auto-Modus ist immer Platzhalter |
 | 14 | „Effektive FPS“ misst den Bildschirm, nicht die Kamera | Messkette | **offen** – am Gerät bestätigt, Umsetzung fehlt |
-| 15 | Belichtungs-Tuning wartet feste Zeiten statt auf ein neues Bild | Start-Robustheit | **umgesetzt** (v3.4.31), nach Protokollen von A17/A20s nachgebessert – Bestätigung mit v3.4.31 offen |
+| 15 | Belichtungs-Tuning wartet feste Zeiten statt auf ein neues Bild | Start-Robustheit | **umgesetzt** (v3.4.31), nach Protokollen von A17/A20s nachgebessert – Starts mit v3.4.31 sauber, verlorener Befehl trat dabei nicht auf |
 | 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29–31), erste Aufzeichnungen von A17 und A20s ausgewertet |
 | 17 | Wert bei „Signal: Zu dunkel“ sieht aus wie eine Messung | Anzeige | **offen** – Umsetzung |
 | 18 | Software-Gain-Regler ohne Nutzen | Produktentscheidung | **offen** |
 | 19 | Wert hängt von der Belichtungszeit ab (A17, A20s) | Messfehler (groß) | **offen – wichtigster nächster Schritt** |
+| 20 | Flacker-Warnung ohne Flackern (A20s, A17) | Fehlalarm | **erledigt** (v3.4.32) – Test an wirklich flackernder Lampe offen |
 
 Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS in Großbuchstaben, daraus wurde „ΜMOL“ – gelesen als mmol, Faktor 1000 beim Eintippen der Referenz.
 
@@ -34,7 +35,7 @@ Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS 
 
 ## 1. Keine Prüfung mit echter Handykamera
 
-**Stand:** Alles ist mit dem echten Skript gegen simulierte Kameras (`tests/test_messablauf.js`) und einmal in headless Chromium mit dessen Test-Kamera geprüft. Die Test-Kamera meldet Manuell-Modus und Belichtungszeit, aber keine ISO. Seit dem 24.12.2026 liegen die ersten zwei Aufzeichnungen echter Handys vor (A17 und A20s, v3.4.30, Punkte 5, 13, 15, 19). v3.4.31 lief noch auf keinem Gerät.
+**Stand:** Alles ist mit dem echten Skript gegen simulierte Kameras (`tests/test_messablauf.js`) und einmal in headless Chromium mit dessen Test-Kamera geprüft. Die Test-Kamera meldet Manuell-Modus und Belichtungszeit, aber keine ISO. Seit dem 24.12.2026 liegen die ersten zwei Aufzeichnungen echter Handys vor (A17 und A20s, v3.4.30, Punkte 5, 13, 15, 19). Mit v3.4.31 folgte am selben Tag je eine weitere (Punkte 15, 19, 20).
 
 **Am dringendsten zu prüfen**, weil v3.4.22–27 dort das Verhalten geändert haben:
 
@@ -134,6 +135,7 @@ Alle in v3.4.22–27 neu gesetzt, begründet, aber nicht aus Messdaten abgeleite
 | `EXPOSURE_RETRY_WAIT_MS` (v3.4.31) | 2 / 5 / 15 s | Pausen und zugleich Anzahl der automatischen Neuversuche | zu wenige: Platzhalter bleibt, bis man neu startet |
 | `EXPOSURE_RETRY_BRIGHT_FRAMES` (v3.4.31) | 30 | so lange muss das Auto-Bild hell genug sein, bevor neu versucht wird | unkritisch |
 | `BLACK_HINT_FRAMES` (v3.4.31) | 90 | ab hier Hinweis „Bild ist ganz schwarz“ | unkritisch |
+| `FLICKER_MIN_SWINGS` (v3.4.32) | 3 | so viele Hell-dunkel-Wechsel gelten als Flackern | zu klein: Lichtflecke lösen aus; zu groß: wenige Streifen fallen durch |
 
 `Q_GATE_HOLD` (0,35) und die Q-Rampen sind älter und im Code ausführlich begründet, aber ebenso nicht gegen Daten geprüft.
 
@@ -228,6 +230,8 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 
 **Behoben in v3.4.31**, zweifach: `applyHardwareConstraints` vergleicht nach dem Weißabgleich die gemeldete Zeit und sendet den Befehl bei Abweichung noch einmal. Und `tuneExposure` regelt nach einem bestandenen Verify weiter, wenn das Bild außerhalb des Zielbands liegt (höchstens drei Stufen, nur in eine Richtung, im Zeitbudget). In der Simulation klappt der Start mit 0 bis 20 Bildern Verzug; geht auch der wiederholte Befehl verloren, bis 18.
 
+**Protokolle mit v3.4.31 (24.12.2026, A17 und A20s, je ein Start):** Beide `tune=40→160`, „Manuell“, 16 ms, danach über zwei Minuten ohne Ausfall. Die gemeldete Zeit blieb nach dem Weißabgleich bei 4 ms, der erste Befehl ging also **nicht** verloren. Wiederholung und Nachregeln kamen nicht zum Einsatz und sind am Gerät weiter unbestätigt. Nächster Schritt: App je Handy etwa fünfmal ganz schließen und neu starten; weicht die Debug-Zeile einmal von `tune=40→160` ab, Protokoll exportieren.
+
 **Offen, nur am Gerät zu klären:** Behebt das den A20s-Start aus Punkt 13? Das Muster passt, aber dort war es *hell*. Bei kurzen Belichtungen machen 8 Bilder Verzug nur rund 0,3 s aus, und die waren schon vorher abgedeckt. Die Kamera müsste beim Start also deutlich träger gewesen sein. Tritt es wieder auf, greift jetzt der automatische Neuversuch; hilft auch der nicht, ein Protokoll exportieren (Punkt 16).
 
 **Nächste Idee, falls nötig:** beim Neuversuch die Kamera ganz schließen und neu öffnen, statt nur die Belichtung neu einzustellen. Im Feld half beim A20s mehrmaliges Aus- und Einschalten.
@@ -276,13 +280,33 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 
 **Befund (Protokolle 24.12.2026, v3.4.30):** Bei sehr wahrscheinlich gleichem Licht liefert die Formel je nach Belichtungszeit verschiedene Werte: A17 1,2 (4 ms) bis 6,2 µmol (20 ms), A20s 0,13 (4 ms) bis 6,2 µmol (60 ms). Tabelle im README („Bekannte Grenzen“, Punkt 7). Die sRGB-linearisierte Helligkeit müsste proportional zur Zeit wachsen (Exponent 1); gemessen sind es im Mittel 2,0 (A17) und 2,4 (A20s), im Dunkeln steiler, im Hellen flacher.
 
+**Bestätigt mit v3.4.31 (24.12.2026):** Von 4 auf 16 ms (vierfache Zeit) stieg die linearisierte Helligkeit am A17 auf das 18-Fache (Y 16,5 → 88,2), am A20s auf das 52-Fache (2,5 → 56,1). Umgerechnet zeigte dasselbe Licht 1,2 bzw. 5,6 µmol (A17) und 0,23 bzw. 3,1 µmol (A20s).
+
+**Zusätzlich am A20s: fast kein Blau.** Mittlere Farbe der Kontrollbilder (8 Bit, R/G/B) bei derselben Lampe: A20s 99/42/0,7, A17 102/85/68. Beim A20s ist Blau in rund der Hälfte der Pixel exakt 0, in beiden Protokollen. Die Lampe ist laut Nutzer eine gewöhnliche LED-Glühbirne, keine Grow-Lampe. Ist sie warmweiß, enthält sie wenig Blau, und der feste Weißabgleich (5500 K) gleicht das nicht aus; warum das A17 trotzdem Blau sieht, erklärt das nicht. Nicht belegt. Das kann zum halb so hohen Wert des A20s beitragen, und die Lösungsidee unten behebt es nicht: Ein abgeschnittener Kanal ist verloren. Vor dem Umbau prüfen, etwa mit einer Aufnahme bei automatischem Weißabgleich.
+
 **Vermutete Ursache:** Die Kamera legt eine eigene Tonkurve über das Bild, `srgbInverseEOTF` kehrt die falsche Kurve um. Nicht ausgeschlossen: Die wirkliche Belichtung weicht vom Befehl ab. Dass doppelte Zeit wie doppeltes Licht wirkt, ist angenommen und noch nicht mit Licht geprüft.
 
 **Folgen:** Halbes Licht erscheint als etwa ein Viertel. Kalibrierungen gelten nur bei ähnlicher Helligkeit und gleicher Belichtungszeit. Die Feldwerte 0,5 (A17) und 7,9 (A20s) aus Punkt 13 und 17 könnten so entstanden sein, belegt ist es nicht.
 
-**Test ohne Messgerät:** dunkler Raum, Handy fest, mit zwei Lampen starten, Wert notieren; ohne Neustart nur Lampe A, dann nur Lampe B; die Belichtung in der Debug-Zeile muss gleich bleiben. Linear: A + B = beide zusammen. Quadratisch und gleich helle Lampen: nur etwa die Hälfte.
+**Test ohne Messgerät:** dunkler Raum, Handy fest, mit zwei Lampen starten, Wert notieren; ohne Neustart nur Lampe A, dann nur Lampe B; die Belichtung in der Debug-Zeile muss gleich bleiben. Linear: A + B = beide zusammen. Quadratisch und gleich helle Lampen: nur etwa die Hälfte. Mit einer Lampe geht es gröber über den Abstand (30 → 42 cm, etwa halbes Licht; README, Punkt 7).
 
 **Lösungsidee (ungetestet):** Die Belichtung immer auf dieselbe Bildhelligkeit regeln und den Wert aus der dafür nötigen Belichtungszeit berechnen. Dann spielt die Form der Kurve kaum noch eine Rolle. Voraussetzung ist, dass der Zwei-Lampen-Test den Befund bestätigt und die Belichtungszeit fein genug einstellbar ist (`exposureTime.step` meldet das A20s mit 0,1). Ändert die Rohwert-Basis: Kalibrierungen werden ungültig, Modell-Kennzeichen hochzählen, `tools/auswertung.js` nachziehen (Arbeitshinweise).
+
+---
+
+## 20. Flacker-Warnung ohne Flackern – erledigt (v3.4.32)
+
+**Wo:** `SpatialFlickerDetector.detect`.
+
+**Befund (Protokolle 24.12.2026):** Beide A20s-Protokolle enthalten eine Aufnahme mit „WARNUNG“ bei ruhigem Messwert. Ein Bild galt bis v3.4.31 als periodisch, wenn die Zeilenhelligkeit den Mittelwert mindestens zweimal kreuzt. Das tut auch ein Bild, das nur in der Mitte heller ist als oben und unten: genau zwei Kreuzungen (Zeilen 20 und 86 von 120), Modulation 16 %. Der alte Erkennungscode schlägt auf allen sechs A20s-Bildern und den drei A17-Bildern mit v3.4.30 an, ebenso auf einem künstlichen Bild mit glattem Randabfall. Die A17-Bilder mit v3.4.31 kreuzen nur einmal, dort stand „Stabil“. Bei `pixelStep` 8 pausiert die Prüfung, deshalb erscheint die Warnung nur zeitweise.
+
+**Folge:** Das Abzeichen zeigt „FLICKER_WARN“ statt der Zone. Der Messwert ändert sich nicht. Ob die Lampe wirklich flackert, sagen die Protokolle nicht.
+
+**Zweiter Fehler, beim Beheben gefunden:** Geprüft wurde nur das Zeilenprofil. Handys lesen den Sensor entlang seiner langen Seite aus; im Hochformat (240 × 320, so liefern es beide Geräte) stehen Flackerstreifen deshalb senkrecht. Zeilenmittel glätten sie weg, echtes Flackern wäre im Hochformat also nicht aufgefallen. Das folgt aus dem Aufbau, an einer flackernden Lampe nachgemessen ist es nicht.
+
+**Behoben (v3.4.32):** Gezählt werden Hell-dunkel-Wechsel, die einzeln über 5 % Modulation liegen; ab drei gilt es als Flackern (`swings`). Ein heller Bereich hat höchstens zwei. Geprüft werden Zeilen und Spalten (`detectFrame`). Alle zwölf Kontrollbilder beider Handys bleiben ohne Warnung, künstliche Streifen werden in beiden Richtungen auch mit Randabfall erkannt. Verworfen: glatten Verlauf per Polynom abziehen, das schlug bei hellen Lichtflecken falsch an.
+
+**Grenzen:** Schwache Streifen und weniger als etwa zwei Streifen im Bild werden nicht sicher erkannt. Zwei getrennte Lichtflecke können weiter wie Streifen aussehen. **Offen:** Test an einer Lampe, die nachweislich flackert.
 
 ---
 
@@ -292,5 +316,5 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 - **Reine Funktionen** gehören zwischen `/* ===PURE-PIPELINE-BEGIN=== */` und `…-END`, sonst sieht `test_pipeline.js` sie nicht. Neue Funktionen dort in die Export-Liste oben im Test eintragen.
 - **Ablauf prüfen** statt nur Funktionen: `tests/test_messablauf.js` fährt das echte Skript mit simulierter Kamera, Frames und Uhr. Neue Fehler im Zusammenspiel dort als Regressionstest anlegen; gegen den Stand vor dem Fix laufen lassen (`node tests/test_messablauf.js pfad/zu/alter/index.html`), um zu sehen, dass der Test den Fehler wirklich fängt.
 - **Rohwert-Basis:** Alles, was `rawPPFDUncalibrated` verändert (Konstanten, ISO-/Belichtungsfaktoren, Schwarzwert, PAR-Gewichte), entwertet gespeicherte Kalibrierungen und mischt Trainingsdaten. Dann das Modell-Kennzeichen (`ISO_MODEL`, CSV `isoModell`) hochzählen und `tools/auswertung.js` nachziehen.
-- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 411 Tests in v3.4.31). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
+- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 416 Tests in v3.4.32). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
 - **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`). Seit v3.4.31: je Kamerastart ein eigener Track, der nach `stop()` keine Befehle mehr annimmt; `app.sichtbar(false)` schickt die App in den Hintergrund; `app.lauf(s)` lässt Messschleife *und* Uhr laufen (`frames(n)` allein löst keine Timer aus); `androidKamera()` ist eine Kamera nach dem Chrome-Quellcode (`verloren:1` verliert den ersten Belichtungsbefehl wie A17 und A20s; ihre Kennlinie ist sRGB, Punkt 19 bildet sie nicht ab). Sie ist ein Modell: Ein echtes Handy ersetzt sie nicht.

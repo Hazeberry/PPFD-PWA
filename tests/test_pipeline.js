@@ -130,6 +130,40 @@ t('Periodische Bänder (Rolling Shutter): Flicker erkannt', () => {
   assert.ok(res.freq.includes('Hz'), 'Frequenzschätzung fehlt');
 });
 
+// v3.4.32: Zeilenprofile der Kontrollbilder aus den Diagnose-Protokollen vom
+// 24.12.2026 (linear, x 1e4, je 3 Bildzeilen gemittelt). Ruhiger Messwert, nur
+// Randabfall - bis v3.4.31 meldete die App hier Flackern.
+const PROFIL_A20S = [372, 382, 391, 396, 404, 412, 424, 433, 442, 446, 455, 466, 468, 471, 472, 472, 472, 472, 470, 467, 467, 463, 461, 461, 454, 453, 446, 434, 428, 423, 416, 407, 398, 391, 382, 377, 374, 361, 353, 345];
+const PROFIL_A17 = [943, 950, 956, 965, 979, 991, 1007, 1019, 1025, 1038, 1048, 1059, 1062, 1073, 1078, 1076, 1078, 1078, 1074, 1063, 1060, 1042, 1020, 1000, 984, 958, 933, 921, 895, 887, 868, 841, 828, 807, 788, 771, 746, 726, 703, 679];
+const randabfall = (x, y) => 1 - 0.25 * ((x - W / 2) / (W / 2)) ** 2 - 0.25 * ((y - H / 2) / (H / 2)) ** 2;
+const flickBild = fn => flick.detectFrame(P.analyzeFrame(makeFrame((x, y) => { const v = Math.round(fn(x, y)); return [v, v, v]; }), W, H, 4, LUT), 30);
+t('REGRESSION (Protokolle A20s/A17): in der Mitte helleres Bild ist kein Flackern', () => {
+  for (const [name, profil] of [['A20s', PROFIL_A20S], ['A17', PROFIL_A17]]) {
+    const res = flick.detect(profil, 30);
+    assert.ok(!res.isFlickering, `${name}: Fehlalarm mit ${res.modulation}%`);
+  }
+  assert.ok(!flickBild((x, y) => 180 * randabfall(x, y)).isFlickering, 'glatter Randabfall');
+});
+t('Heller Lichtfleck hinter Papier ist kein Flackern', () => {
+  for (const [cx, cy] of [[160, 120], [80, 60], [240, 180]]) {
+    const res = flickBild((x, y) => randabfall(x, y) * (90 + 110 * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / 3000)));
+    assert.ok(!res.isFlickering, `Fleck bei ${cx}/${cy}: ${res.modulation}%`);
+  }
+});
+t('Waagerechte Streifen werden auch mit Randabfall erkannt (Querformat)', () => {
+  const res = flickBild((x, y) => 150 * randabfall(x, y) * (1 + 0.12 * Math.sin(2 * Math.PI * 3 * y / H)));
+  assert.ok(res.isFlickering, 'Streifen nicht erkannt');
+});
+t('Senkrechte Streifen werden auch mit Randabfall erkannt (Hochformat)', () => {
+  const bild = (x, y) => 150 * randabfall(x, y) * (1 + 0.12 * Math.sin(2 * Math.PI * 3 * x / W));
+  assert.ok(flickBild(bild).isFlickering, 'Streifen nicht erkannt');
+});
+t('Verdrahtung: Die Messschleife prueft beide Bildrichtungen; bei pixelStep 8 gibt es keine Streifen', () => {
+  assert.ok(/lastFlickerResult=flickerDetector\.detectFrame\(frame,/.test(html), 'detectFrame nicht verdrahtet');
+  const f8 = P.analyzeFrame(makeFrame((x, y) => { const v = ((x / 40) | 0) % 2 ? 60 : 200; return [v, v, v]; }), W, H, 8, LUT);
+  assert.ok(!flick.detectFrame(f8, 30).isFlickering);
+});
+
 console.log('== Clipping-Schwellen ==');
 t('50% gesättigt -> critical; 8% -> warning; 1% -> ok', () => {
   const cd = new P.ClippingDetector();
