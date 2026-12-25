@@ -213,12 +213,14 @@ console.log('== Rohwert-Basis: ISO-Kurve und Software-Gain (v3.4.27) ==');
 t('ISO-Funktionen des Werkzeugs sind identisch mit denen der App', ()=>{
   const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
   const pure=html.match(/\/\* ===PURE-PIPELINE-BEGIN=== \*\/([\s\S]*?)\/\* ===PURE-PIPELINE-END=== \*\//)[1];
-  const P=new Function('"use strict";'+pure+';return {isoCalibFactor,isoCalibFactorLegacy,isoModelShift};')();
+  const P=new Function('"use strict";'+pure+';return {isoCalibFactor};')();
   for(let iso=25;iso<=6400;iso+=1){
     assert.strictEqual(A.isoCalibFactor(iso),P.isoCalibFactor(iso),'isoCalibFactor bei '+iso);
-    assert.strictEqual(A.isoCalibFactorLegacy(iso),P.isoCalibFactorLegacy(iso),'Legacy bei '+iso);
   }
-  assert.ok(/const ISO_MODEL=2;/.test(html)&&A.ISO_MODELL_AKTUELL===2,'ISO-Modell-Nummer laeuft auseinander');
+  // Stufen bis v3.4.21: 400 | 800; groesste Abweichung direkt ueber 800
+  assert.deepStrictEqual([400,401,800,801,1600].map(A.isoCalibFactorLegacy),[1,0.95,0.95,0.88,0.88]);
+  assert.ok(Math.abs(A.isoModelShift(1000)-1.0539)<1e-4);assert.strictEqual(A.isoModelShift(100),1);
+  assert.ok(/const ISO_MODEL=3;/.test(html)&&A.ISO_MODELL_AKTUELL===3,'ISO-Modell-Nummer laeuft auseinander');
 });
 
 t('REGRESSION: Altpunkt bei ISO 1000 wird auf die aktuelle Basis umgerechnet, neuer nicht', ()=>{
@@ -260,6 +262,22 @@ t('REGRESSION: Punkte aus v3.4.22-26 (neue Basis, noch ohne Kennung) werden NICH
   for(const r of rows) assert.strictEqual(r.raw,200,'Rohwert veraendert, obwohl die Basis nicht alt ist');
   assert.deepStrictEqual(rows.map(r=>r.basisUnklar),[true,false,false,true]);
   assert.deepStrictEqual(rows.map(r=>r.isoUmgerechnet),[false,false,false,false]);
+});
+
+t('v3.5.0: alte und neue Rohwerte werden nicht gemischt; ohne neue Punkte bleibt alles beim Alten', ()=>{
+  const alt=[],neu=[];
+  for(let s=0;s<3;s++) for(let i=0;i<4;i++){
+    const raw=100*Math.pow(2,i);
+    alt.push(punkt({sessionId:'a'+s,rawPPFDUncalibrated:raw,referenzPPFD:9*raw,isoModell:2}));
+    neu.push(punkt({sessionId:'n'+s,rawPPFDUncalibrated:raw,referenzPPFD:2*raw,isoModell:3}));
+  }
+  const lauf=p=>A.analyse(A.parseCSV(exportViaApp(p)).records);
+  const misch=lauf([...alt,...neu]);
+  assert.deepStrictEqual([misch.vorUmbau,misch.cvPunkte,misch.cvSitzungen],[12,12,3]);
+  assert.ok(misch.modelle.find(m=>m.name==='globaler Faktor').median<1e-3,'alte Punkte verfaelschen den Faktor');
+  assert.ok(/12 Punkte aus Versionen vor v3\.5\.0/.test(A.formatReport(misch)));
+  const nurAlt=lauf(alt);
+  assert.deepStrictEqual([nurAlt.vorUmbau,nurAlt.cvPunkte],[0,12]);
 });
 
 t('Punkte mit unklarer Basis bleiben dem Modellvergleich fern und stehen im Bericht', ()=>{

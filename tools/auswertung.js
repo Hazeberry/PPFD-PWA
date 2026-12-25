@@ -94,9 +94,15 @@ function text(v){
 //    eingestellter Faktor, der in den Rohwert einmultipliziert wird. Seit
 //    v3.4.27 speichert die App Trainingspunkte nur noch bei 1,00x; aeltere
 //    Exporte koennen andere Werte enthalten.
-// Die drei Funktionen sind Kopien aus index.html (das Werkzeug soll ohne die
-// App lauffaehig bleiben); test_auswertung.js prueft sie gegen das Original.
-const ISO_MODELL_AKTUELL=2;
+// 3) Seit v3.5.0 (isoModell 3) entsteht der Rohwert anders: Die Belichtung wird auf
+//    eine feste Bildhelligkeit geregelt, Kennlinie und Helligkeitsbereich des Geraets
+//    sind beruecksichtigt. Zu aelteren Punkten gibt es keine Umrechnung (der Unterschied
+//    haengt von Geraet und Helligkeit ab). Enthaelt der Export neue Punkte, vergleicht
+//    das Werkzeug die Modelle nur mit ihnen (s. analyse).
+// isoCalibFactor ist eine Kopie aus index.html (das Werkzeug soll ohne die App
+// lauffaehig bleiben); test_auswertung.js prueft sie gegen das Original.
+// isoCalibFactorLegacy (Stufen bis v3.4.21) gibt es nur noch hier.
+const ISO_MODELL_STETIG=2,ISO_MODELL_AKTUELL=3;
 function isoCalibFactor(iso){
   if(!(iso>0)) return 1;
   if(iso<=400) return 1;
@@ -114,7 +120,7 @@ function isoModelShift(iso){return isoCalibFactor(iso)/isoCalibFactorLegacy(iso)
 const ISO_KURVE_STETIG_AB=Date.parse('2026-11-09T18:23:09Z');
 function rohwertBasis(r){
   const isoModell=num(r.isoModell);
-  if(isoModell!==null&&isoModell>=ISO_MODELL_AKTUELL) return 'neu';
+  if(isoModell!==null&&isoModell>=ISO_MODELL_STETIG) return 'neu';
   if(String(r.calibIsoModell??'').trim()!=='') return 'neu';
   const ts=Date.parse(String(r.timestamp??'').trim());
   if(Number.isFinite(ts)&&ts<ISO_KURVE_STETIG_AB) return 'alt';
@@ -158,7 +164,7 @@ function prepareRows(records){
       zeile:i+2, sessionId:text(r.sessionId).trim()||null, geraet:text(r.geraet).trim(),
       kamera:text(r.kamera), lichtquelle:text(r.lichtquelle), diffusor:text(r.diffusor).trim(), autoModus:istAutoModus(r),
       ref, raw:rawBasis, rawExport:raw, slope, offset, calibrated, shown,
-      isoUmgerechnet:Math.abs(shift-1)>1e-9, basisUnklar, gainHerausgerechnet:Math.abs(g-1)>1e-9,
+      isoUmgerechnet:Math.abs(shift-1)>1e-9, basisUnklar, geregelt:(num(r.isoModell)??0)>=ISO_MODELL_AKTUELL, gainHerausgerechnet:Math.abs(g-1)>1e-9,
       uRelK1:num(r.uRel_k1??r.uRel),
       r:sum>0?R/sum:null, g:sum>0?G/sum:null,
       logRatio:(ref>0&&rawBasis>0)?Math.log(ref/rawBasis):null,
@@ -296,7 +302,9 @@ function analyse(records,{folds=5,geraet=null}={}){
     diffusoren:rows.reduce((o,x)=>{const d=x.diffusor||'ohne Angabe';o[d]=(o[d]||0)+1;return o;},{})}; // Spalte seit v3.4.33
 
   // Modellvergleich: nur Punkte mit Sitzung und gueltigem Verhaeltnis.
-  const cv=rows.filter(x=>x.sessionId&&x.logRatio!==null&&x.r!==null&&x.raw>0&&!x.basisUnklar);
+  const geregelt=rows.some(x=>x.geregelt);
+  res.vorUmbau=geregelt?rows.filter(x=>!x.geregelt).length:0; // s. Rohwert-Basis, 3)
+  const cv=rows.filter(x=>x.geregelt===geregelt&&x.sessionId&&x.logRatio!==null&&x.r!==null&&x.raw>0&&!x.basisUnklar);
   res.cvPunkte=cv.length;
   const nGroups=new Set(cv.map(x=>x.sessionId)).size;
   res.cvSitzungen=nGroups;
@@ -339,6 +347,7 @@ function formatReport(res){
   if(res.ohneSession) L.push(`${res.ohneSession} Punkte ohne sessionId (vor v3.4.8 erfasst) - Gruppe unbekannt, im Modellvergleich nicht verwendet.`);
   if(res.isoUmgerechnet) L.push(`${res.isoUmgerechnet} Punkte aus der alten ISO-Kurve (vor v3.4.22, ISO 401-1599) auf die aktuelle Rohwert-Basis umgerechnet.`);
   if(res.basisUnklar) L.push(`${res.basisUnklar} Punkte bei ISO 401-1599 ohne feststellbare Rohwert-Basis (gespeichert mit v3.4.22-26 oder mit einer noch nicht aktualisierten älteren Version; bis 8 % Unterschied) - im Modellvergleich nicht verwendet.`);
+  if(res.vorUmbau) L.push(`${res.vorUmbau} Punkte aus Versionen vor v3.5.0: Ihr Rohwert entstand nach einer anderen Umrechnung und ist mit den neuen nicht vergleichbar - im Modellvergleich nicht verwendet.`);
   if(res.gainHerausgerechnet) L.push(`${res.gainHerausgerechnet} Punkte mit Software-Gain ≠ 1,00×: der Regler-Faktor wurde aus dem Rohwert herausgerechnet.`);
   const diff=Object.entries(res.diffusoren);
   L.push('Diffusoren: '+diff.map(([d,n])=>`${d} (${n})`).join(', '));

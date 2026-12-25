@@ -340,17 +340,10 @@ await t('Nur einmal pro Stufe - eine neue Stufe schaltet wieder scharf', async()
 });
 
 await t('Verdrahtung: processLoop ruft den Check, beide Resets raeumen den Zustand', ()=>{
-  assert.ok(src.includes('if(yMean_gamma>0&&lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);'),
+  assert.ok(src.includes('if(regelung.aus&&yMean_gamma>0&&lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);'),
     'processLoop ruft lowSignalAfterStep nicht auf (oder auch bei abgedeckter Linse)');
   const resets=src.split('clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;').length-1;
   assert.strictEqual(resets,2,'neue Messkette (Start, Neuversuch) und Stopp muessen den Zustand raeumen, gefunden: '+resets);
-});
-
-await t('Verdrahtung: kein automatisches Hochregeln', ()=>{
-  // Bewusste Entscheidung (Pendel-Risiko, s. index.html bei lowSignalAfterStep).
-  // Taucht hier je ein req*CLIP_STEP_FACTOR auf, muss diese Abwaegung neu
-  // gefuehrt werden - der Test soll das sichtbar machen, nicht verbieten.
-  assert.ok(!/\*\s*CLIP_STEP_FACTOR/.test(src),'Belichtung wird irgendwo hochgeregelt');
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');
