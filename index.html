@@ -3288,9 +3288,15 @@ function starteRegelung(){
 // die kuerzeste Zeit hoechstens 1/100 der aktuellen betraegt und das Bild nicht schon
 // uebersteuert ist; 'begrenzt' (Schwarz bei 16) gilt erst ab 1/400, weil ein heller Punkt
 // bei 1/100 selbst noch Tonwerte um 16 ergeben kann.
+// Nennt Chrome gar keinen Bereich (vollbereich null, bei YUV-Bildern), zeichnet es wie
+// bei 16-235: nachgemessen in Chromium 159, aus Y 60 wird 51. Bei anderen Browsern ist das
+// nicht geprueft, dort bleibt es bei 'unbekannt'.
+function bereichAnnahme(roh){
+  return roh.vollbereich===null&&Number.isFinite(roh.y50)&&/Chrome\//.test(navigator.userAgent)?{...roh,vollbereich:false,angabe:'keine'}:roh;
+}
 async function pruefeBereich(track,t,stelle){
   if(regelung.bereich) return;
-  const lies=()=>{let timer=null;return Promise.race([leseRohbild(),new Promise(r=>{timer=setTimeout(()=>r({fehler:'keine Antwort'}),2000);})]).finally(()=>clearTimeout(timer));};
+  const lies=()=>{let timer=null;return Promise.race([leseRohbild().then(bereichAnnahme),new Promise(r=>{timer=setTimeout(()=>r({fehler:'keine Antwort'}),2000);})]).finally(()=>clearTimeout(timer));};
   let roh=await lies(),urteil=bereichUrteil(roh,false),quelle='Bild';
   if(urteil==='unbekannt'&&roh.vollbereich===false){
     const alt=gespeicherterBereich(),g=regelGrenzen();

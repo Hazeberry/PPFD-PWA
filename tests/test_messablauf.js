@@ -173,7 +173,7 @@ function kurvenWert(punkte,x){
   return Math.min(255,Math.max(0,y0+(y1-y0)*(x-x0)/(x1-x0)));
 }
 function kurvenZeit(punkte,y){let x=0;while(x<5000&&kurvenWert(punkte,x)<y) x++;return x;}
-function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,farbe=null,kurve=null,bereich=null,taub=()=>false,fleck=false,store}={}){
+function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,farbe=null,kurve=null,bereich=null,taub=()=>false,fleck=false,navigator,store}={}){
   const K=4*1284*0.0185;                                          // PPFD = Ylin*K/(ISO*t), Profil Sonnenlicht
   const pixel=y=>{y=Math.min(1,Math.max(0,y));return Math.round(255*(y<=0.0031308?12.92*y:1.055*Math.pow(y,1/2.4)-0.055));};
   let licht=0,app=null,weg=0,steht=false,roh=[0,0,0],gemeldet=null;const befehle=[];const soll={auto:true,zeit:333,iso:100};
@@ -203,7 +203,7 @@ function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,f
       k.settings={exposureMode:soll.auto?'continuous':'none',exposureTime:gemeldet??soll.zeit,iso:soll.iso};
       if(!verzug) zeige(bild());
     }};
-  app=makeApp({cam,store});
+  app=makeApp({cam,store,navigator});
   app.licht=p=>{licht=p;if(!verzug) zeige(bild());};
   app.befehle=befehle;
   app.rohY=()=>Math.round(0.299*roh[0]+0.587*roh[1]+0.114*roh[2]);
@@ -1420,6 +1420,15 @@ await t('REGRESSION Helligkeitsbereich: falsch gestrecktes Bild wird erkannt und
     const app=kam({streckung:true},store);setze(app);app.licht(1);await app.start();await app.lauf(13);
     assert.strictEqual(protokoll(app).find(e=>e.typ==='bereich').quelle,'Dunkeltest');
   });
+});
+await t('Helligkeitsbereich: Browser nennt keinen Bereich - in Chrome wie falsch gedeutet, sonst keine Annahme', async()=>{
+  for(const [userAgent,soll] of [['Mozilla/5.0 (Linux; Android 10) Chrome/140.0 Mobile','voll'],['Mozilla/5.0 (Android 10; Mobile) Firefox/140.0','unbekannt']]){
+    await mitRohbild(null,async setze=>{
+      const app=androidKamera({kurve:KURVEN.A20s,verzug:4,bereich:{streckung:true},navigator:{userAgent}});setze(app);app.licht(1);await app.start();await app.lauf(13);
+      assert.strictEqual(app.ev('regelung.bereich'),soll,userAgent);
+      assert.strictEqual(app.ev('gammaLUT[20]>srgbInverseEOTF(20/255)*1.5'),soll==='voll');
+    });
+  }
 });
 await t('Helle Stellen im Bild: kein Pendeln zwischen zu dunkel und uebersteuert', async()=>{
   const app=androidKamera({verzug:4,fleck:true});app.licht(50);await app.start();await app.lauf(14);
