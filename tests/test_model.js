@@ -72,7 +72,7 @@ function neueApp() {
     ;return {
       get customCalibFactor(){return customCalibFactor;},
       get calibOffset(){return calibOffset;}, get calibPoints(){return calibPoints;},
-      get calibLegacyScope(){return calibLegacyScope;},
+      get calibVeraltet(){return calibVeraltet;},
       get calibP1(){return calibP1;}, get calibP2(){return calibP2;}, get calibFit(){return calibFit;},
       get manualLightKey(){return manualLightKey;}, set manualLightKey(v){manualLightKey=v;},
       get cameraFacing(){return cameraFacing;}, set cameraFacing(v){cameraFacing=v;},
@@ -116,19 +116,11 @@ const PROFILE = ['SUNLIGHT', 'LED_GROW', 'SODIUM_HPS', 'AUTO'];
 const schluessel = (cam, prof) => cam + '|' + prof;
 
 function pruefeGleichstand(m, api, wo) {
-  // Erwartung aus dem Modell ableiten - exakt die Rangfolge aus loadCalib():
-  // profilspezifisch, dann profil-unabhaengiger Legacy, dann reiner Faktor.
+  // v3.5.0: Nur der profilspezifische Eintrag zaehlt. Aeltere Generationen (legacy, v2)
+  // duerfen nie wirken, muessen aber als veraltet gemeldet sein, solange sie da sind.
   const spez = m.slots.get(schluessel(m.camera, m.profile));
-  const legacy = m.legacy.get(m.camera);
-  const faktor = m.v2.get(m.camera);
-  let erwartet = null, erwarteterScope = false, erwartetePunkte = null;
-  const fit = (d) => d ? api.computeCalib2(d.p1 || null, d.p2 || null) : null;
-
-  if (fit(spez)) { erwartet = fit(spez); erwartetePunkte = spez; }
-  else if (fit(legacy)) { erwartet = fit(legacy); erwarteterScope = true; erwartetePunkte = legacy; }
-  else if (faktor !== undefined && faktor > 0) {
-    erwartet = { slope: faktor, offset: 0, points: 1 }; erwarteterScope = true; erwartetePunkte = null;
-  }
+  const erwartet = spez ? api.computeCalib2(spez.p1 || null, spez.p2 || null) : null;
+  assert.strictEqual(api.calibVeraltet, !erwartet && (m.legacy.has(m.camera) || m.v2.has(m.camera)), wo + ': Veraltet-Kennzeichen');
 
   if (erwartet === null) {
     assert.strictEqual(api.customCalibFactor, null, wo + ': erwartet unkalibriert');
@@ -140,17 +132,12 @@ function pruefeGleichstand(m, api, wo) {
     wo + ': slope ' + api.customCalibFactor + ' != ' + erwartet.slope);
   assert.ok(Math.abs(api.calibOffset - erwartet.offset) < 1e-6, wo + ': offset');
   assert.strictEqual(api.calibPoints, erwartet.points, wo + ': Punktzahl');
-  assert.strictEqual(api.calibLegacyScope, erwarteterScope, wo + ': Geltungsbereich-Flag');
   // v3.4.11: auch der reine Faktor muss einen Fit haben, sonst behauptet
   // calibRangeStatus 'uncalibrated' obwohl kalibriert.
   assert.ok(api.calibFit !== null, wo + ': calibFit fehlt trotz Kalibrierung');
   const bereich = api.calibRangeStatus(500, api.calibP1, api.calibP2, api.calibFit).state;
   assert.notStrictEqual(bereich, 'uncalibrated', wo + ': Bereich widerspricht der Kalibrierung');
-  if (erwartetePunkte) {
-    assert.ok(api.calibP1 !== null, wo + ': Stuetzstellen nicht mitgefuehrt');
-  } else {
-    assert.strictEqual(api.calibP1, null, wo + ': Faktor ohne Punkte darf keine vortaeuschen');
-  }
+  assert.ok(api.calibP1 !== null, wo + ': Stuetzstellen nicht mitgefuehrt');
 }
 
 class CmdKalibrieren {
@@ -220,9 +207,9 @@ class CmdNeuLaden {
   check() { return true; }
   run(m, r) {
     // Idempotenz: loadCalib() darf den Zustand nicht veraendern.
-    const vorher = [r.api.customCalibFactor, r.api.calibOffset, r.api.calibPoints, r.api.calibLegacyScope];
+    const vorher = [r.api.customCalibFactor, r.api.calibOffset, r.api.calibPoints, r.api.calibVeraltet];
     r.api.loadCalib();
-    const nachher = [r.api.customCalibFactor, r.api.calibOffset, r.api.calibPoints, r.api.calibLegacyScope];
+    const nachher = [r.api.customCalibFactor, r.api.calibOffset, r.api.calibPoints, r.api.calibVeraltet];
     assert.deepStrictEqual(nachher, vorher, 'loadCalib() ist nicht idempotent');
     pruefeGleichstand(m, r.api, 'nach Neuladen');
   }

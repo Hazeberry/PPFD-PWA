@@ -24,7 +24,7 @@ return { srgbInverseEOTF, buildLinearLUT, Y_R, Y_G, Y_B, LIGHT_PROFILES,
   U_NOISE_FLOOR, U_NOISE_K, U_NOISE_MAX, computeCalib2, CALIB2_MIN_SEP, CALIB2_MIN_SLOPE, CALIB2_MAX_SLOPE,
   RollingMedian, MEDIAN_WINDOW, Q_GATE_HOLD, calibRangeStatus, CALIB_RANGE_LO, CALIB_RANGE_HI, Q_UNI_GATE_MIN_LIN, SIGNAL_CRIT_LIN, SettleTimer, readReportedExposure, heldReason,
   normalizeBlackLevel, isoCalibFactor, affineUncertaintyGain, propagateAffineUncertainty, AFFINE_GAIN_LIMIT, rampReactionObserved, verifyReactionObserved, confirmManualExposure,
-  isoCalibFactorLegacy, isoModelShift, ISO_SHIFT_NOTICE,
+  buildLinearLUT, bereichUrteil, kennlinie, kennlinieZeit, kurvenFaktor, naechsteBelichtung, kennlinieUnsicherheit, REG_ZIEL_LIN,
   exposureStatus, placeholderReason, TUNE_Y_MIN, TUNE_Y_MAX, markUnquantifiable, blackLevelShift, sameBlackLevel, BL_SHIFT_NOTICE };`)();
 
 const W = 320, H = 240;
@@ -1402,25 +1402,16 @@ t('Profilwechsel: Faktor sofort uebernommen, Sperre bis zum Frame mit neuem Prof
   const h = html.slice(i, i + 1800);
   assert.ok(/profileSwitchPending=true/.test(h) && /lastAiUpdate=0/.test(h));
   assert.ok(/currentFactor=LIGHT_PROFILES\[manualLightKey\]\.factor/.test(h), 'Faktor nicht sofort gesetzt');
-  assert.ok(/lastAiUpdate=timestamp;\s*profileSwitchPending=false/.test(html), 'Sperre wird nicht im Profil-Block geloest');
+  assert.ok(/lastAiUpdate=timestamp;\s*if\(!clipStepInProgress\) profileSwitchPending=false/.test(html), 'Sperre wird nicht im Profil-Block geloest');
 });
 
 console.log('== v3.4.24: ISO-Modell der Kalibrierung ==');
 t('Neue Kalibrierung traegt isoModel, alte wird erkannt und nicht mit neuer gemischt', () => {
-  assert.ok(/const ISO_MODEL=2;/.test(html));
-  assert.ok(/calibIsoLegacy=!\(d\.isoModel>=ISO_MODEL\)/.test(html), 'Laden erkennt Altbestand nicht');
-  assert.ok(/calibIsoLegacy=!\(legacy\.isoModel>=ISO_MODEL\)/.test(html));
-  assert.ok(/calibLegacyScope=true;calibIsoLegacy=true;/.test(html), 'ganz alter Faktor nicht markiert');
+  assert.ok(/const ISO_MODEL=3;/.test(html));
   const i = html.indexOf('function applyCalibration()'), j = html.indexOf('localStorage.setItem(calibStorageKey()', i);
   const body = html.slice(i, j);
   assert.ok(/!\(d\.isoModel>=ISO_MODEL\)\)\{d=null;isoReset=true;\}/.test(body), 'alte Punkte werden nicht verworfen');
   assert.ok(/d\.isoModel=ISO_MODEL/.test(body), 'isoModel wird nicht gespeichert');
-});
-t('Altkalibrierung ist sichtbar: Anzeige, Unsicherheitszeile, Export', () => {
-  assert.ok(/vor v3\.4\.22 erhoben/.test(html), 'Kalibrierdialog nennt die Altkalibrierung nicht');
-  assert.ok(/isoLegacyAffects\?' · Altkalibrierung: bei ISO '/.test(html), 'Unsicherheitszeile meldet die Altkalibrierung nicht');
-  assert.ok(/calibIsoModell:/.test(html) && /'calibGeltung','calibIsoModell'/.test(html));
-  assert.ok(/nicht zuverlässig quantifizierbar/.test(html), 'Anzeige fuer unquantifizierbare Unsicherheit fehlt');
 });
 
 console.log('== v3.4.25: Verify-Nachweis, Rohwert 0 in der Null-Zone ==');
@@ -1492,32 +1483,67 @@ t('readReportedExposure mit Anforderungs-Schaetzung: keine Meldung -> angeforder
   assert.strictEqual(r.exposureReported, false); assert.strictEqual(r.isoReported, false);
 });
 
-console.log('== v3.4.27: Altkalibrierung nur dort melden, wo sie sich auswirkt ==');
-t('isoModelShift: unveraendert bei ISO <=400, genau 800 und >=1600', () => {
-  for (const iso of [50, 100, 200, 400, 800, 1600, 3200, 6400]) {
-    approx(P.isoModelShift(iso), 1, 1e-12, 'ISO ' + iso);
+console.log('== v3.5.0: Kennlinie und Helligkeitsbereich ==');
+t('Umrechnung ist unabhaengig von der Kennlinie: gleiches Licht -> gleicher Rohwert, egal bei welcher Zeit', () => {
+  // Kamera: lin = c*(E*t)^n. Rohwert der App ~ lin/t*kurvenFaktor.
+  for (const n of [0.7, 1, 1.5, 2.4]) for (const E of [0.01, 1, 30]) {
+    const kam = t => 0.02 * Math.pow(E * t, n), tZiel = Math.pow(P.REG_ZIEL_LIN / 0.02, 1 / n) / E;
+    const k = P.kennlinie([0.4, 0.8, 1.3].map(f => ({ t: f * tZiel, lin: kam(f * tZiel) })));
+    for (const f of [0.1, 0.5, 1, 1.6]) {
+      const raw = kam(f * tZiel) / (f * tZiel) * P.kurvenFaktor(kam(f * tZiel), k);
+      approx(raw * tZiel / P.REG_ZIEL_LIN, 1, 1e-6, 'n=' + n + ' f=' + f);
+    }
+    approx(P.naechsteBelichtung(0.5 * tZiel, kam(0.5 * tZiel), k, 0, 1e9) / tZiel, 1, 1e-6, 'trifft das Ziel in einem Schritt');
   }
-  assert.strictEqual(P.isoModelShift(0), 1); assert.strictEqual(P.isoModelShift(NaN), 1);
 });
-t('isoModelShift: Gegenbeispiel aus dem Review (ISO 1000: 100 -> 105,39) und Maximum +8 %', () => {
-  approx(100 * P.isoModelShift(1000), 105.39, 0.01, 'ISO 1000');
-  let max = 0, bei = 0;
-  for (let iso = 1; iso <= 6400; iso++) { const s = P.isoModelShift(iso); assert.ok(s >= 1 - 1e-12, 'nie niedriger als frueher, ISO ' + iso); if (s > max) { max = s; bei = iso; } }
-  assert.strictEqual(bei, 801, 'groesste Abweichung direkt ueber der alten Stufe');
-  approx(max, 0.95 / 0.88, 2e-4, 'Maximum');
-  assert.ok(max < 1.08, 'Text nennt "bis +8 %", Maximum ist ' + max);
+t('Kennlinie: unbrauchbare Messpunkte ergeben keine Korrektur', () => {
+  const lin = 0.1;
+  for (const p of [[], [{ t: 10, lin }], [{ t: 10, lin }, { t: 11, lin: 0.12 }], [{ t: 10, lin }, { t: 40, lin }], [{ t: 10, lin }, { t: 40, lin: 0.05 }], [{ t: 10, lin: 1e-4 }, { t: 20, lin: 0.5 }]]) {
+    assert.strictEqual(P.kennlinie(p), null, JSON.stringify(p));
+  }
+  assert.strictEqual(P.kurvenFaktor(0.05, null), 1);
+  assert.strictEqual(P.kurvenFaktor(0, P.kennlinie([{ t: 10, lin: 0.1 }, { t: 40, lin: 0.4 }])), 1, 'schwarzes Bild');
+  approx(P.kurvenFaktor(0.05, P.kennlinie([{ t: 10, lin: 0.1 }, { t: 40, lin: 0.4 }])), 1, 1e-9, 'lineare Kamera');
 });
-t('Meldeschwelle: ISO 100 loest nichts aus, ISO 1000 schon', () => {
-  assert.ok(Math.abs(P.isoModelShift(100) - 1) <= P.ISO_SHIFT_NOTICE);
-  assert.ok(Math.abs(P.isoModelShift(1000) - 1) > P.ISO_SHIFT_NOTICE);
-  assert.ok(Math.abs(P.isoModelShift(410) - 1) > P.ISO_SHIFT_NOTICE);
+t('Naechste Belichtung: hoechstens Faktor 8, innerhalb der Grenzen, auch bei schwarzem Bild', () => {
+  assert.strictEqual(P.naechsteBelichtung(10, 0, null, 0.1, 1000), 80);
+  assert.strictEqual(P.naechsteBelichtung(500, 0.0001, null, 0.1, 1000), 1000);
+  assert.ok(P.naechsteBelichtung(10, 1, null, 0.1, 1000) < 10);
+  assert.strictEqual(P.naechsteBelichtung(0.12, 1, null, 0.1, 1000), 0.1);
 });
-t('Keine pauschale Meldung beim Seitenstart mehr', () => {
-  assert.ok(!/if\(calibIsoLegacy\) setTimeout\(\(\)=>showError/.test(html), 'Start-Toast fuer jede Altkalibrierung wieder da');
-  assert.ok(/isoLegacyAffects&&!isoLegacyToastShown&&settleStatus\.isWarmedUp/.test(html), 'Meldung haengt nicht an der betroffenen ISO');
+t('Unsicherheit der Kennlinie: 0 am Ziel und im gemessenen Bereich, waechst mit dem Abstand', () => {
+  const k = P.kennlinie([{ t: 10, lin: 0.1 }, { t: 40, lin: 0.4 }]);
+  assert.strictEqual(P.kennlinieUnsicherheit(P.REG_ZIEL_LIN, null), 0);
+  approx(P.kennlinieUnsicherheit(0.1, k), 0, 1e-12);
+  approx(P.kennlinieUnsicherheit(0.05, k), 0.375 * Math.log(2), 1e-9);
+  assert.ok(P.kennlinieUnsicherheit(0.05, null) > P.kennlinieUnsicherheit(0.05, k));
+  assert.strictEqual(P.kennlinieUnsicherheit(1e-6, null), 1);
 });
+t('Helligkeitsbereich: Rueckrechnung hebt die Streckung des Browsers auf', () => {
+  const lut = P.buildLinearLUT(true), normal = P.buildLinearLUT();
+  for (let v = 17; v <= 234; v++) {                                 // v = was die Kamera lieferte
+    const gezeichnet = Math.round((v - 16) * 255 / 219);
+    approx(lut[gezeichnet], normal[v], 0.02, 'Tonwert ' + v);
+  }
+  assert.strictEqual(lut[0], 0);
+  for (let i = 1; i < 256; i++) assert.ok(lut[i] > lut[i - 1], 'nicht steigend bei ' + i);
+});
+t('Helligkeitsbereich: Urteil nur mit Beleg', () => {
+  const u = (o, d) => P.bereichUrteil(Object.assign({ vollbereich: false, y1: 40, y50: 90 }, o), d);
+  assert.strictEqual(u({}, false), 'unbekannt');
+  assert.strictEqual(u({ vollbereich: true }, false), 'richtig');
+  assert.strictEqual(u({ vollbereich: null, y50: 2 }, true), 'unbekannt');
+  assert.strictEqual(u({ y1: 3 }, false), 'voll', 'Werte unter 16 kann es im begrenzten Bereich nicht geben');
+  assert.strictEqual(u({ y1: 1, y50: 2 }, true), 'voll');
+  assert.strictEqual(u({ y1: 16, y50: 16 }, true), 'begrenzt');
+  assert.strictEqual(u({ y1: 16, y50: 16 }, false), 'unbekannt', 'dunkles Bild ohne Dunkeltest');
+  assert.strictEqual(u({ y1: 60, y50: 90 }, true), 'unbekannt', 'Kamera hat den Befehl nicht befolgt');
+  assert.strictEqual(P.bereichUrteil({ fehler: 'x' }, true), 'unbekannt'); assert.strictEqual(P.bereichUrteil(null), 'unbekannt');
+});
+
+console.log('== v3.4.27: Herkunft von Kalibrier- und Datenpunkten ==');
 t('Kalibrierpunkt speichert ISO und Belichtungszeit; Datenpunkt die Rohwert-Basis', () => {
-  assert.ok(/const pt=\{raw:rawCal,ref:refPPFD,iso:hardwareSettings\?\.iso\?\?null,exp:hardwareSettings\?\.exposureTime\?\?null,bl:blackLevelLin\}/.test(html));
+  assert.ok(/const pt=\{raw:rawCal,ref:refPPFD,iso:hardwareSettings\?\.iso\?\?null,exp:hardwareSettings\?\.exposureTime\?\?null,bl:blackLevelLin,bereich:regelung\.bereich\}/.test(html));
   assert.ok(/isoModell:ISO_MODEL,/.test(html) && /'calibIsoModell','calibSchwarzwertFaktor','isoModell'/.test(html), 'isoModell fehlt in Snapshot oder CSV');
 });
 
@@ -1667,7 +1693,7 @@ t('Verdrahtung: kalibriert wird auf den Fenster-Median, nicht auf den Einzelfram
     assert.ok(a > 0, anfang + ' nicht gefunden');
     assert.ok(/calibRawMedian\.reset\(\);/.test(html.slice(a, html.indexOf('\n}', a))), anfang + ' verwirft das Fenster nicht');
   }
-  assert.ok(/calcFactor!==currentFactor\) calibRawMedian\.reset\(\);/.test(html), 'Auto-Erkennung wechselt das Profil, ohne das Fenster zu verwerfen');
+  assert.ok(/lightResult\.id!==currentLightSourceName\) calibRawMedian\.reset\(\);/.test(html), 'Auto-Erkennung wechselt das Profil, ohne das Fenster zu verwerfen');
 });
 
 console.log('== v3.4.28: Schwarzwert als Teil der Rohwert-Basis ==');

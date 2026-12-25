@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.4.34</title>
+<title>PPFD Meter Pro v3.5.0</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,7 +96,7 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.4.34</span>
+  <span class="app-title">PPFD Meter Pro v3.5.0</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
@@ -215,7 +215,7 @@
   </div>
 
   <div class="calib-note">
-    v3.4.34 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.5.0 · Exakte sRGB-EOTF (IEC 61966-2-1) · Belichtung auf feste Bildhelligkeit · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
     Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
     Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab gemeldetem Wert · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
@@ -292,10 +292,84 @@
 function srgbInverseEOTF(c){
   return c<=0.04045?c/12.92:Math.pow((c+0.055)/1.055,2.4);
 }
-function buildLinearLUT(){
+// v3.5.0: gestreckt=true macht eine falsche Streckung des Browsers rueckgaengig. Liefert
+// die Kamera 0-255 und der Browser haelt das fuer 16-235, zeichnet er (v-16)*255/219
+// (HANDOFF Punkt 22). 0 bleibt 0: Was die Kamera zwischen 0 und 16 geliefert hatte, ist
+// abgeschnitten und nicht rekonstruierbar; eine abgedeckte Linse soll 0 ergeben.
+function buildLinearLUT(gestreckt=false){
   const lut=new Float32Array(256);
-  for(let i=0;i<256;i++) lut[i]=srgbInverseEOTF(i/255);
+  for(let i=0;i<256;i++) lut[i]=srgbInverseEOTF((gestreckt&&i>0?i*219/255+16:i)/255);
   return lut;
+}
+// Wie deutet der Browser den Helligkeitsbereich der Kamera? roh kommt aus leseRohbild().
+//   'richtig'  - er kennt den Vollbereich, nichts zu tun
+//   'voll'     - er nimmt 16-235 an, das Rohbild enthaelt aber deutlich dunklere Werte
+//   'begrenzt' - er nimmt 16-235 an, und Schwarz liegt wirklich bei 16
+//   'unbekannt'
+// 'begrenzt' ist nur bei einem sicher schwarzen Bild zu erkennen (dunkeltest).
+function bereichUrteil(roh,dunkeltest){
+  if(!roh||roh.fehler) return 'unbekannt';
+  if(roh.vollbereich===true) return 'richtig';
+  if(roh.vollbereich!==false||!Number.isFinite(roh.y50)) return 'unbekannt';
+  if(roh.y50<=10||roh.y1<=6) return 'voll';
+  return dunkeltest&&roh.y50>=13&&roh.y50<=20?'begrenzt':'unbekannt';
+}
+
+// ===== v3.5.0: Belichtung auf feste Bildhelligkeit, Kennlinie des Geraets =====
+// A17 und A20s folgen der sRGB-Kurve nicht: Vierfaches Licht oder vierfache Zeit ergab
+// linearisiert das 18- bis 67-Fache (HANDOFF Punkt 19). Deshalb zaehlt jetzt, welche
+// Belichtungszeit das Bild auf dieselbe Helligkeit bringt (REG_ZIEL): doppeltes Licht =
+// halbe Zeit, egal wie die Kurve aussieht. Fuer den Rest bis zum Ziel sorgt die beim
+// Regeln gemessene Kennlinie (Zeit gegen Helligkeit bei ruhigem Licht).
+// REG_ZIEL 150 (hellster Farbkanal, 0-255): hell genug, dass der dunkelste Kanal nicht
+// abgeschnitten wird, weit genug vom Ausbrennen, und nahe an 113, wo die falsche
+// Streckung (s. buildLinearLUT) keinen Fehler macht. Festlegung, keine Messung.
+const REG_ZIEL=150,REG_ZIEL_LIN=srgbInverseEOTF(REG_ZIEL/255);
+const REG_EXPONENT=1.6;               // Annahme fuer den ersten Schritt, solange nichts gemessen ist
+const REG_N_MIN=0.5,REG_N_MAX=5;      // ausserhalb: Licht hat sich waehrend der Messung geaendert
+const REG_FEIN=Math.log(1.15);        // eingestellt, wenn das Ziel auf 15 % (linear) getroffen ist
+// Punkte {t,lin} -> [{h:ln t, x:ln lin}], nach Zeit sortiert, oder null.
+function kennlinie(punkte){
+  // Mindestabstand der Zeiten: Aus fast gleichen Zeiten ergibt sich keine brauchbare Steigung
+  // (ganzzahlige Tonwerte), und ausserhalb der Punkte wird mit ihr weitergerechnet.
+  const p=punkte.filter(q=>q.t>0&&q.lin>0).map(q=>({h:Math.log(q.t),x:Math.log(q.lin)})).sort((a,b)=>a.h-b.h),out=[];
+  for(const q of p) if(!out.length||q.h-out[out.length-1].h>=0.4) out.push(q);
+  if(out.length<2) return null;
+  for(let i=1;i<out.length;i++){
+    const n=(out[i].x-out[i-1].x)/(out[i].h-out[i-1].h);
+    if(!(n>=REG_N_MIN&&n<=REG_N_MAX)) return null;
+  }
+  return out;
+}
+// ln der Zeit, bei der das Bild (bei gleichem Licht) die Helligkeit lin haette. Zwischen
+// den Punkten gerade in ln-ln, ausserhalb mit der Steigung des naechsten Abschnitts.
+function kennlinieZeit(lin,k){
+  const x=Math.log(lin);let i=1;
+  while(i<k.length-1&&x>k[i].x) i++;
+  const a=k[i-1],b=k[i];
+  return a.h+(x-a.x)*(b.h-a.h)/(b.x-a.x);
+}
+// Faktor auf den Rohwert: bringt lin/Zeit auf den Wert, den die Formel bei genau
+// REG_ZIEL_LIN und der dafuer noetigen Zeit ergaebe. 1, wenn das Bild dort liegt, wenn die
+// Kamera linear ist oder wenn keine Kennlinie vorliegt.
+function kurvenFaktor(lin,k){
+  if(!k||!(lin>0)) return 1;
+  return REG_ZIEL_LIN/lin*Math.exp(kennlinieZeit(lin,k)-kennlinieZeit(REG_ZIEL_LIN,k));
+}
+// Relative Unsicherheit durch die Kennlinie: wie weit das Bild von REG_ZIEL_LIN entfernt
+// ist, soweit dieser Weg nicht durch gemessene Punkte belegt ist. Angesetzt wird der
+// Fehler, den eine Kennlinie mit REG_EXPONENT ohne Korrektur verursacht (Schaetzung).
+function kennlinieUnsicherheit(lin,k){
+  if(!(lin>0)) return 1;
+  const a=Math.min(Math.log(lin),Math.log(REG_ZIEL_LIN)),b=Math.max(Math.log(lin),Math.log(REG_ZIEL_LIN));
+  const belegt=k?Math.max(0,Math.min(b,k[k.length-1].x)-Math.max(a,k[0].x)):0;
+  return Math.min(1,(1-1/REG_EXPONENT)*(b-a-belegt));
+}
+// Naechste Belichtungszeit (beliebige Einheit), hoechstens Faktor 8 je Schritt.
+function naechsteBelichtung(t,lin,k,min,max){
+  let f=8;
+  if(lin>0) f=k?Math.exp(kennlinieZeit(REG_ZIEL_LIN,k)-kennlinieZeit(lin,k)):Math.pow(REG_ZIEL_LIN/lin,1/REG_EXPONENT);
+  return Math.min(max,Math.max(min,t*Math.min(8,Math.max(1/8,f))));
 }
 const Y_R=0.2126,Y_G=0.7152,Y_B=0.0722;
 
@@ -487,8 +561,7 @@ class LightSourceDetector {
     this.unknown=null;this.unknownCounter=0;
   }
   // v3.4.33: 'nearest' ist das Profil, das bis v3.4.32 gemeldet worden waere. Es wird
-  // weiter genau so bestimmt wie dort (samt Hysterese), weil alte Auto-Kalibrierungen
-  // darauf beruhen (s. calcProfileKey).
+  // weiter genau so bestimmt wie dort (samt Hysterese).
   result(conf,suffix=''){
     const nearest=this.lastDetection.key;
     const p=this.unknown?UNKNOWN_PROFILE:this.profiles[nearest];
@@ -859,10 +932,11 @@ function computeUncertainty(o){
   const uProfile=o.autoMode?Math.max(o.profileU,U_AUTO_CLASS_MIN):o.profileU;
   const uTemporal=o.temporalCV??0;
   const uNoise=Math.min(U_NOISE_MAX,Math.max(U_NOISE_FLOOR,U_NOISE_K/Math.sqrt(Math.max(o.yMeanLin,1e-6))));
-  const uSys=Math.sqrt(uCal*uCal+uProfile*uProfile);
+  const uKurve=o.uKurve??0; // v3.5.0: s. kennlinieUnsicherheit
+  const uSys=Math.sqrt(uCal*uCal+uProfile*uProfile+uKurve*uKurve);
   const uRand=Math.sqrt(uTemporal*uTemporal+uNoise*uNoise);
   const uRel=Math.sqrt(uSys*uSys+uRand*uRand);
-  return{uRel:uRel,uSys:uSys,uRand:uRand,uCal:uCal,uProfile:uProfile,uTemporal:uTemporal,uNoise:uNoise};
+  return{uRel:uRel,uSys:uSys,uRand:uRand,uCal:uCal,uProfile:uProfile,uTemporal:uTemporal,uNoise:uNoise,uKurve:uKurve};
 }
 
 // v3.4.22: Fortpflanzung durch die affine Kalibrierung ppfd = slope*raw+offset.
@@ -915,23 +989,6 @@ function isoCalibFactor(iso){
   const x=Math.log2(iso/400); // 0..2
   return x<=1?1-0.05*x:0.95-0.07*(x-1);
 }
-
-// v3.4.27: Alte Stufenfunktion (bis v3.4.21) - nur noch, um zu beziffern, wo
-// sich der Rohwert durch die stetige Kurve ueberhaupt geaendert hat.
-function isoCalibFactorLegacy(iso){
-  if(!(iso>0)) return 1;
-  return iso>800?0.88:(iso>400?0.95:1);
-}
-// Verhaeltnis neuer/alter Rohwert bei derselben Szene und ISO. Mit einer vor
-// v3.4.22 erhobenen Kalibrierung liest die App genau um diesen Faktor anders
-// als damals. 1 = unveraendert - das gilt fuer ISO <=400, ISO 800 und ISO
-// >=1600, also im Regelfall fuer den Manuell-Modus: Bietet die Kamera
-// ISO-Steuerung an, setzt die App max(100, kleinste ISO), begrenzt auf 100,
-// wenn kein Maximum gemeldet wird (s. applyHardwareConstraints). Ohne
-// ISO-Steuerung bestimmt die Kamera die ISO selbst - dann gilt das nicht.
-// Groesste Abweichung knapp ueber ISO 800: 0.95/0.88 = +8 %.
-function isoModelShift(iso){return isoCalibFactor(iso)/isoCalibFactorLegacy(iso);}
-const ISO_SHIFT_NOTICE=0.005; // ab 0,5 % Unterschied wird die Altkalibrierung gemeldet
 
 // v3.4.0: Zwei-Punkt-Kalibrierung. Aus bis zu zwei Referenzpunkten
 // ({raw:rawPPFDUncalibrated, ref:referenzPPFD}) eine affine Korrektur
@@ -1211,7 +1268,7 @@ class SoftwareGainController {
   reset(){this.gain=1.0;this.history=[];}
 }
 
-const gammaLUT=buildLinearLUT();
+let gammaLUT=buildLinearLUT(); // v3.5.0: haengt vom Helligkeitsbereich ab (s. pruefeBereich)
 
 const kalman=new AdaptivePPFDKalmanFilter(0.02,2.50,1.0,0.0);
 const lightDetector=new LightSourceDetector();
@@ -1313,15 +1370,9 @@ let clipCriticalFrames=0,clipEvApplied=false,clipHintShown=false;
 // v3.4.14: true, solange stepDownExposureManual() die Belichtung umstellt.
 // Haelt in der Zeit den Kalman an (s. dort).
 let clipStepInProgress=false;
-// v3.4.16: Nach einer Clip-Stufe bleibt die Belichtung kurz - es wird nie
-// wieder hochgeregelt. Geht man danach an eine deutlich dunklere Stelle, wird
-// das Signal schwach und der Wert rauschig (im Mittel weiter richtig, die
-// Formel rechnet die Belichtung heraus). Dann ein Hinweis auf den Neustart,
-// der die Belichtung sauber neu einstellt.
-// Bewusst KEIN automatisches Hochregeln: das kann pendeln (hoch ->
-// uebersteuert -> runter -> ...), weil ein dunkler Mittelwert einzelne
-// gesaettigte Pixel nicht ausschliesst - etwa die Lampe als heller Fleck
-// hinter einer einzelnen Lage Papier.
+// v3.4.16: Nach einer Clip-Stufe wird das Signal an einer dunkleren Stelle schwach und
+// der Wert rauschig. Seit v3.5.0 regelt die App dann selbst wieder hoch (s. regelung);
+// den Hinweis auf den Neustart gibt es nur noch, wenn die Regelung aufgegeben hat.
 // Scharf geschaltet NUR durch eine erfolgreiche Stufe (stepDownExposureManual),
 // einmal pro Stufe. 180 Frames (3 s bei 60 fps) sind bewusst laenger als die
 // 90 der Clip-Eskalation: kurzes Vorbeischwenken an einer dunklen Stelle soll
@@ -1356,48 +1407,22 @@ const BLACKLEVEL_RGB_KEY='ppfd_blackLevelRGB_v1';
 // schwachem deutlich; die Unsicherheitszeile nennt die Groesse, sobald er 1 %
 // uebersteigt.
 const BL_CALIB_MSG='Achtung: Die aktive Kalibrierung wurde mit dem vorherigen Schwarzwert erhoben. Bei schwachem Licht verschieben sich die Werte – neu kalibrieren.';
-// v3.4.0: Zwei-Punkt-Kalibrierung. Neuer Storage (JSON {p1,p2} pro Kamera);
-// der Legacy-Faktor (CALIB_KEY) bleibt als reine Steigung lesbar und wird
-// beim ersten Speichern eines neuen Punktes ersetzt. customCalibFactor
-// fungiert weiterhin als STEIGUNG, calibOffset als additiver Term.
+// v3.4.0: Zwei-Punkt-Kalibrierung (JSON {p1,p2}). customCalibFactor ist die
+// STEIGUNG, calibOffset der additive Term.
 const CALIB2_KEY='ppfd_calib2_v1';
 let calibOffset=0,calibPoints=0;
-// v3.4.24: Die ISO-Kurve (isoCalibFactor) wurde in v3.4.22 geaendert; die Rohwerte
-// frueher gespeicherter Kalibrierpunkte basieren auf der alten Stufenfunktion.
-// Neue Speicherstaende tragen isoModel:2. Alles andere gilt als 'altes ISO-Modell':
-// bei ISO 401-1599 (ausser genau 800) liest die App damit bis zu 8 % hoeher als
-// zum Zeitpunkt der Kalibrierung (s. isoModelShift). Die Kalibrierung wird weiter
-// angewendet (Nutzerdaten werden nicht stillschweigend entwertet).
-// v3.4.27 FIX: Gewarnt wird nur noch, wenn die AKTUELLE ISO im betroffenen Band
-// liegt. v3.4.24 warnte pauschal - bei jedem Laden der Seite per Meldung und
-// dauerhaft in der Unsicherheitszeile -, auch im Manuell-Modus bei ISO 100, wo sich der
-// Messwert gar nicht geaendert hat. Loswerden liess sich das nur durch
-// Neukalibrieren, also mit einem PAR-Meter, das viele nur einmal geliehen
-// hatten. Eine Warnung, die staendig steht, liest niemand mehr.
-const ISO_MODEL=2;
-let calibIsoLegacy=false;
-// v3.4.33: "Unbekannt" (s. UNKNOWN_PROFILE) rechnet mit anderen Zahlen als das Profil,
-// das die Auto-Erkennung bis v3.4.32 fuer dieselbe Farbe nahm: beim A20s rund 5 %
-// weniger als "Natriumdampf", bei gruenem Licht ein Drittel mehr als "Leuchtstoff".
-// Eine unter "Auto" gespeicherte Kalibrierung gilt aber fuer den damaligen Rohwert.
-// Nachtraeglich umrechnen laesst sie sich nicht - welches Profil erkannt war, steht
-// nicht dabei. Deshalb rechnet die App, solange eine solche Kalibrierung aktiv ist,
-// unter "Auto" weiter mit dem naechsten Profil; angezeigt wird trotzdem "Unbekannt".
-// Neue Speicherstaende tragen autoModel:2. Punkte auf der alten Basis (auch ein zweiter
-// Punkt zu einer alten Kalibrierung) bleiben bei 1; erst nach "Reset" bzw. dem
-// Loeschen aller Punkte gilt die neue Basis.
-const AUTO_MODEL=2;
-let calibAutoLegacy=false;
+// Kennzahl der Rohwert-Basis (gespeichert als isoModel, im CSV als isoModell; der Name
+// stammt von der ersten Umstellung): 1 = ISO-Stufen bis v3.4.21, 2 = stetige ISO-Kurve,
+// 3 = v3.5.0: Belichtung auf feste Bildhelligkeit geregelt, Kennlinie des Geraets und
+// Helligkeitsbereich beruecksichtigt.
+// Kalibrierungen mit kleinerer Kennzahl werden nicht mehr angewendet: Der Rohwert
+// derselben Szene ist jetzt ein anderer, und zwar je nach Geraet und Helligkeit
+// verschieden stark - umrechnen laesst sich das nicht. Damit sind auch die Generationen
+// ohne Lichtprofil (CALIB2_KEY je Kamera, CALIB_KEY) erledigt. Geloescht wird nichts, bis
+// neu kalibriert oder zurueckgesetzt wird; gemeldet wird es einmal (s. meldeAltkalibrierung).
+const ISO_MODEL=3;
+let calibVeraltet=false; // fuer Kamera und Profil liegt nur eine nicht mehr gueltige Kalibrierung vor
 let detectedNearest=null; // naechstes Profil der letzten Auto-Erkennung
-// Profil, mit dessen Faktor und Gewichten gerechnet wird - fast immer das gemeldete.
-function calcProfileKey(id,nearest){
-  return id==='UNKNOWN'&&nearest&&manualLightKey==='AUTO'&&customCalibFactor!==null&&calibAutoLegacy?nearest:id;
-}
-// Kalibrierung entfernt -> die Rohwert-Basis unter "Auto" kann sich geaendert haben.
-function calibBasisChanged(){
-  if(!isMeasuring||manualLightKey!=='AUTO') return;
-  calibRawMedian.reset();lastAiUpdate=0;profileSwitchPending=true;
-}
 // v3.4.10: Stuetzstellen der aktiven Kalibrierung, damit calibRangeStatus()
 // pro Frame ohne localStorage-Zugriff auskommt. Werden bei jedem Laden und
 // jedem Speichern mitgefuehrt; null = Bereich unbekannt (Legacy-Faktor ohne
@@ -1414,49 +1439,31 @@ let calibP1=null,calibP2=null,calibFit=null;
 // Frame, eine Kalibrierung ist entsprechend schwaecher definiert.
 const LIGHTSRC_KEY='ppfd_lightsrc_v1';
 let manualLightKey=(()=>{try{const v=localStorage.getItem(LIGHTSRC_KEY);return v&&(v==='AUTO'||LIGHT_PROFILES[v])?v:'AUTO';}catch(e){return 'AUTO';}})();
-let calibLegacyScope=false; // true = aktive Kalibrierung stammt aus dem alten, profil-unabhaengigen Storage
 function calibStorageKey(){return CALIB2_KEY+'_'+cameraFacing+'_'+manualLightKey;}
 function calibLegacyKey(){return CALIB2_KEY+'_'+cameraFacing;}
 function readCalib2(key){try{return JSON.parse(localStorage.getItem(key))||null;}catch(e){return null;}}
 function loadCalib2Data(){return readCalib2(calibStorageKey());}
 function loadCalib(){
-  calibLegacyScope=false;calibIsoLegacy=false;calibAutoLegacy=false;
+  customCalibFactor=null;calibOffset=0;calibPoints=0;calibVeraltet=false;
   calibP1=null;calibP2=null;calibFit=null;
   const d=loadCalib2Data();
-  if(d){
-    const c=computeCalib2(d.p1||null,d.p2||null);
-    if(c){customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;
-      calibIsoLegacy=!(d.isoModel>=ISO_MODEL);calibAutoLegacy=!(d.autoModel>=AUTO_MODEL);
-      calibP1=d.p1||null;calibP2=d.p2||null;calibFit=c;return;}
+  const c=d&&d.isoModel>=ISO_MODEL?computeCalib2(d.p1||null,d.p2||null):null;
+  if(c){
+    customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;
+    calibP1=d.p1||null;calibP2=d.p2||null;calibFit=c;return;
   }
-  // Legacy-Fallback: vor v3.4.3 gespeicherte Kalibrierung (nur pro Kamera).
-  // Sie wird weiter benutzt - Nutzerdaten werden nicht stillschweigend
-  // entwertet -, aber als profil-unabhaengig markiert, damit Anzeige und
-  // CSV-Export den schwaecheren Geltungsbereich sichtbar machen.
-  const legacy=readCalib2(calibLegacyKey());
-  if(legacy){
-    const c=computeCalib2(legacy.p1||null,legacy.p2||null);
-    if(c){customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;calibLegacyScope=true;
-      calibIsoLegacy=!(legacy.isoModel>=ISO_MODEL);calibAutoLegacy=true;
-      calibP1=legacy.p1||null;calibP2=legacy.p2||null;calibFit=c;return;}
-  }
-  customCalibFactor=loadCalibFactor();calibOffset=0;calibPoints=customCalibFactor!==null?1:0;
-  if(customCalibFactor!==null){
-    calibLegacyScope=true;calibIsoLegacy=true;calibAutoLegacy=true;
-    // v3.4.11 FIX (Review/tin): Auch der ganz alte Steigungs-Faktor (CALIB_KEY,
-    // v3.3.x) braucht einen calibFit - sonst meldet calibRangeStatus() den
-    // Zustand 'uncalibrated', WAEHREND die App kalibriert ist, und die
-    // CSV-Spalte calibBereich widerspricht sichtbar der Spalte calibSteigung.
-    // Ohne Stuetzstellen ist die ehrliche Aussage 'unknown': kalibriert, aber
-    // Bereich nicht beurteilbar. Sichtbar aendert sich fuer den Nutzer nichts
-    // (beide Zustaende erzeugen keinen Warntext) - es geht um die Aussage im
-    // Datensatz.
-    // Der Pfad ist NICHT selbstheilend: migrateCalibrationStorage() entfernt
-    // nur den unversionierten v1-Schluessel 'ppfd_calibFactor_<cam>', nicht
-    // CALIB_KEY = 'ppfd_calibFactor_v2_<cam>'. Wer mit v3.3.x kalibriert hat
-    // und nie neu kalibriert, laeuft dauerhaft hier durch.
-    calibFit={slope:customCalibFactor,offset:0,points:1,clamped:false};
-  }
+  let alt=null;try{alt=localStorage.getItem(CALIB_KEY+'_'+cameraFacing);}catch(e){}
+  calibVeraltet=!!(d&&!(d.isoModel>=ISO_MODEL)||readCalib2(calibLegacyKey())||alt!==null);
+}
+const CALIB_ALT_KEY='ppfd_calib_alt_gemeldet_v350';
+function meldeAltkalibrierung(){
+  try{
+    if(localStorage.getItem(CALIB_ALT_KEY)||countCalibKeys('user')+countCalibKeys('environment')===0) return;
+    const alt=['user','environment'].some(f=>calibKeysFor(f).some(k=>{const v=localStorage.getItem(k);return v!==null&&!(readCalib2(k)?.isoModel>=ISO_MODEL);}));
+    if(!alt) return;
+    localStorage.setItem(CALIB_ALT_KEY,'1');
+  }catch(e){return;}
+  setTimeout(()=>showError('Die Umrechnung wurde in dieser Version neu aufgebaut. Gespeicherte Kalibrierungen passen nicht mehr und werden nicht angewendet – bitte neu kalibrieren.'),1500);
 }
 function migrateCalibrationStorage(){
   let migrated=false;
@@ -1471,12 +1478,8 @@ function migrateCalibrationStorage(){
   if(migrated) setTimeout(()=>showError('Messpipeline geändert (exakte sRGB-Kennlinie): gespeicherte Kalibrierung entfernt – bitte neu kalibrieren.'),1500);
 }
 let cameraFacing=(()=>{try{return localStorage.getItem('ppfd_camera')||'user';}catch(e){return 'user';}})();
-loadCalib(); // v3.4.0: bevorzugt Zwei-Punkt-Storage, Legacy-Faktor als Fallback
-// v3.4.27: Meldung nicht mehr pauschal beim Start, sondern einmal je Sitzung,
-// sobald wirklich bei einer betroffenen ISO gemessen wird (s. processLoop).
+loadCalib();
 const pctSigned=(f)=>(f>=1?'+':'−')+Math.abs((f-1)*100).toFixed(0)+' %';
-const isoLegacyMsg=(iso,shift)=>'Kalibrierung stammt aus einer Version mit anderer ISO-Kurve: bei ISO '+Math.round(iso)+' liest die App jetzt '+pctSigned(shift)+' gegenüber damals. Bitte neu kalibrieren.';
-let isoLegacyToastShown=false;
 let blackLevelLin=0,blackLevelRGB={r:0,g:0,b:0};
 blackLevelRGB=loadBlackLevel();blackLevelLin=blackLevelY(blackLevelRGB);
 
@@ -1961,17 +1964,17 @@ function setButtonState(state){
   else{s.style.display='block';s.disabled=false;s.textContent='Kamera aktivieren';p.classList.remove('visible');}
 }
 
-function getDynamicCalibrationConstant(iso,exposureTime){
+function getDynamicCalibrationConstant(iso){
   // v3.3.17 (Review/Tin): Herkunft dokumentiert. c=1284 und die ISO-/Zeit-
-  // Korrekturfaktoren (0.88/0.95/0.98) sind EMPIRISCHE Platzhalter aus dem
+  // Korrekturfaktoren (0.88/0.95) sind EMPIRISCHE Platzhalter aus dem
   // Originalcode - keine physikalische Ableitung, keine Geräte-Messreihe.
   // Die absolute Skala kommt bewusst aus der Nutzer-Kalibrierung
   // (customCalibFactor); diese Konstante nur anfassen, wenn der verteilte
   // Kalibrier-Datensatz (CSV-Felder linearization/qualityQ/uRel machen
   // Punkte vergleichbar) eine fundierte Neubestimmung erlaubt.
-  let c=1284*isoCalibFactor(iso);
-  if(exposureTime>1/30) c*=0.98;
-  return c;
+  // v3.5.0: Der Faktor 0.98 fuer Belichtungen ueber 1/30 s ist weg (HANDOFF Punkt 3): ein
+  // Sprung ohne Beleg, der jetzt mitten im normalen Regelbereich laege.
+  return 1284*isoCalibFactor(iso);
 }
 const EXP_UNIT=1e-4;
 
@@ -2081,6 +2084,7 @@ const BLACKLEVEL_PLACEHOLDER_MSG='Schwarzwert geht nur mit fester Belichtung: Ka
 async function measureBlackLevel(){
   if(!isMeasuring){showError('Erst Messung starten, dann Linse komplett abdecken.');return;}
   if(camStall.active){showError(CAMERA_STALL_MSG);return;} // v3.4.33
+  if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.5.0: Belichtung wechselt gerade
   if(exposureStatus(hardwareSettings).placeholder){showError(BLACKLEVEL_PLACEHOLDER_MSG);return;}
   // v3.3.13 FIX (Review): isMeasuring wurde nur am Anfang geprüft. Stoppte
   // oder wechselte der Nutzer die Kamera während der ~2,5s-Messung, sampelte
@@ -2474,17 +2478,14 @@ async function applyHardwareConstraints(stream){
   return result;
 }
 
-function loadCalibFactor(){
-  try{const v=parseFloat(localStorage.getItem(CALIB_KEY+'_'+cameraFacing));return Number.isFinite(v)&&v>0?v:null;}catch(e){return null;}
-}
 function updateCalibDisplay(){
   renderCalibPoints(); // v3.4.28
   const el=document.getElementById('activeCalibVal');
-  if(customCalibFactor===null){el.textContent='– (unkalibriert)';return;}
+  if(customCalibFactor===null){el.textContent=calibVeraltet?'– (unkalibriert; die gespeicherte Kalibrierung stammt aus einer Version vor v3.5.0 und gilt nicht mehr)':'– (unkalibriert)';return;}
   const off=calibOffset!==0?' '+(calibOffset>0?'+':'−')+Math.abs(calibOffset).toFixed(1):'';
   // v3.4.3: Geltungsbereich sichtbar machen - eine Kalibrierung gilt nur fuer
   // das Lichtprofil, unter dem sie erhoben wurde (s. calibStorageKey()).
-  const scope=(calibLegacyScope?' · profilunabhängig (alt)':' · '+calibScopeLabel())+(calibIsoLegacy?' · vor v3.4.22 erhoben (nur bei ISO 401–1599 bis +8 %)':'');
+  const scope=' · '+calibScopeLabel();
   el.textContent='×'+customCalibFactor.toFixed(4)+off+' ('+calibPoints+' Punkt'+(calibPoints>1?'e':'')+')'+scope;
 }
 // v3.4.28: Kalibrierpunkte im Dialog anzeigen und einzeln loeschbar machen.
@@ -2498,11 +2499,6 @@ function renderCalibPoints(){
   if(!el) return;
   el.textContent='';
   if(customCalibFactor===null){el.textContent='– keine';return;}
-  if(!calibP1){el.textContent='Älterer Kalibrierfaktor ohne gespeicherte Punkte – nur „Reset“.';return;}
-  if(calibLegacyScope){
-    el.textContent='Ältere, profilunabhängige Kalibrierung: '+[calibP1,calibP2].filter(Boolean).map((p,i)=>'P'+(i+1)+' roh '+fmtCal(p.raw)+' → '+fmtCal(p.ref)).join(', ')+' – nur „Reset“.';
-    return;
-  }
   [calibP1,calibP2].forEach((p,i)=>{
     if(!p) return;
     const row=document.createElement('div');
@@ -2518,7 +2514,7 @@ function renderCalibPoints(){
 }
 function deleteCalibPoint(n){
   const d=loadCalib2Data();
-  if(calibLegacyScope||!d||!d.p1){showError('Ältere Kalibrierung (profilunabhängig oder ohne Punkte) – Punkte nur über „Reset“ löschbar.');return;}
+  if(customCalibFactor===null||!d||!d.p1) return;
   const pts=[d.p1,d.p2].filter(Boolean);
   if(!(n>=1&&n<=pts.length)) return;
   const p=pts[n-1];
@@ -2528,7 +2524,6 @@ function deleteCalibPoint(n){
   if(pts.length===0){try{localStorage.removeItem(calibStorageKey());}catch(e){}}
   else{d.p1=pts[0];d.p2=null;try{localStorage.setItem(calibStorageKey(),JSON.stringify(d));}catch(e){}}
   loadCalib();
-  if(pts.length===0) calibBasisChanged(); // v3.4.33
   updateCalibDisplay();
   showError(pts.length===0
     ?'Kalibrierpunkt gelöscht – für „'+calibScopeLabel()+'" ist die Anzeige jetzt unkalibriert.'
@@ -2593,18 +2588,17 @@ function applyCalibration(){
   // Rohwert-Basis noch einmal, laesst sich ein Punkt damit exakt umrechnen statt
   // nur als "alt" zu kennzeichnen - genau diese Angabe fehlte bei v3.4.22.
   // v3.4.28: ebenso den Schwarzwert (s. blackLevelShift).
-  const pt={raw:rawCal,ref:refPPFD,iso:hardwareSettings?.iso??null,exp:hardwareSettings?.exposureTime??null,bl:blackLevelLin};
+  const pt={raw:rawCal,ref:refPPFD,iso:hardwareSettings?.iso??null,exp:hardwareSettings?.exposureTime??null,bl:blackLevelLin,bereich:regelung.bereich};
   let d=loadCalib2Data();
-  // v3.4.24: Punkte aus dem alten ISO-Modell nicht mit einem neuen mischen -
-  // die Gerade laege sonst zwischen zwei verschiedenen Rohwert-Skalen.
+  // Punkte auf einer aelteren Rohwert-Basis (s. ISO_MODEL) nicht mit einem neuen
+  // mischen - die Gerade laege sonst zwischen zwei verschiedenen Skalen.
   let isoReset=false;
   if(d&&d.p1&&!(d.isoModel>=ISO_MODEL)){d=null;isoReset=true;}
   // v3.4.28: ebenso keine Punkte mit verschiedenem Schwarzwert. Punkte ohne
   // gespeicherten Schwarzwert (vor v3.4.28) sind nicht beurteilbar und bleiben.
   let blReset=false;
   if(d&&d.p1&&Number.isFinite(d.p1.bl)&&!sameBlackLevel(d.p1.bl,blackLevelLin)){d=null;blReset=true;}
-  // v3.4.33: Basis, auf der dieser Rohwert entstand (s. calibAutoLegacy).
-  if(!d||!d.p1) d={p1:pt,p2:null,autoModel:customCalibFactor!==null&&calibAutoLegacy?1:AUTO_MODEL};
+  if(!d||!d.p1) d={p1:pt,p2:null};
   else d.p2=pt;
   d.isoModel=ISO_MODEL;
   const c=computeCalib2(d.p1,d.p2);
@@ -2621,10 +2615,10 @@ function applyCalibration(){
   try{localStorage.setItem(calibStorageKey(),JSON.stringify(d));}catch(e){}
   try{localStorage.removeItem(calibLegacyKey());}catch(e){}
   try{localStorage.removeItem(CALIB_KEY+'_'+cameraFacing);}catch(e){} // Legacy-Faktor ersetzt
-  customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;calibLegacyScope=false;calibIsoLegacy=false;calibAutoLegacy=!(d.autoModel>=AUTO_MODEL);
+  customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;calibVeraltet=false;
   calibP1=d.p1||null;calibP2=d.p2||null;calibFit=c; // v3.4.10: Stuetzstellen mitziehen
   updateCalibDisplay();
-  if(isoReset) showError('Frühere Kalibrierpunkte stammten aus dem alten ISO-Modell und wurden verworfen – dies ist jetzt Punkt 1.');
+  if(isoReset) showError('Frühere Kalibrierpunkte stammten aus einer Version vor v3.5.0 und wurden verworfen – dies ist jetzt Punkt 1.');
   if(blReset) showError('Der frühere Kalibrierpunkt wurde mit einem anderen Schwarzwert erhoben und verworfen – dies ist jetzt Punkt 1.');
   if(c.clamped){showError('Steigung außerhalb des zulässigen Bereichs – auf ×'+c.slope.toFixed(2)+' begrenzt. Referenz-/Rohwert prüfen!');}
   if(c.points===1){
@@ -2662,13 +2656,12 @@ function countCalibKeys(facing){
 // Kalibrierung), aber gemeldet, wenn dort noch etwas liegt - ein
 // Aufbau-Wechsel betrifft sie oft ebenso.
 function resetCalibration(){
-  customCalibFactor=null;calibOffset=0;calibPoints=0;calibLegacyScope=false;calibIsoLegacy=false;calibAutoLegacy=false;
+  customCalibFactor=null;calibOffset=0;calibPoints=0;calibVeraltet=false;
   calibP1=null;calibP2=null;calibFit=null; // v3.4.10
   let removed=0;
   for(const k of calibKeysFor(cameraFacing)){
     try{if(localStorage.getItem(k)!==null){localStorage.removeItem(k);removed++;}}catch(e){}
   }
-  calibBasisChanged(); // v3.4.33
   updateCalibDisplay();
   const other=cameraFacing==='user'?'environment':'user';
   const otherLeft=countCalibKeys(other);
@@ -2756,7 +2749,7 @@ function exportTrainCSV(){
   // nicht - csvField() schreibt dafuer ein leeres Feld, der Export bleibt also
   // rueckwaertskompatibel. Leere sessionId in der Auswertung heisst
   // "Gruppe unbekannt", nicht "eigene Gruppe".
-  const cols=['timestamp','geraet','sessionId','referenzPPFD','notiz','kamera','avgR_gamma','avgG_gamma','avgB_gamma','avgR_lin','avgG_lin','avgB_lin','yMean_gamma','yMean_lin','exposureTime','iso','gainMultiplier','hardwareMode','fallbackMode','belichtungGemeldet','isoGemeldet','isoGesteuert','rawPPFDUncalibrated','rawPPFDFrame','rawFenster','lichtquelle','clipLevel','linearization','blackLevelLin','calibSteigung','calibOffset','calibPunkte','calibProfil','calibGeltung','calibIsoModell','calibSchwarzwertFaktor','isoModell','calibBereich','calibSpanLo','calibSpanHi','signalLevel','lichtquelleModus','profilFaktor','profilUnsicherheit','uniformityCV','qualityQ','qClip','qUniformity','qSignal','qStability','temporalCV','uRel','uSys','uRand','uCal','uProfile','uTemporal','uNoise','appVersion','diffusor','rechenProfil'];
+  const cols=['timestamp','geraet','sessionId','referenzPPFD','notiz','kamera','avgR_gamma','avgG_gamma','avgB_gamma','avgR_lin','avgG_lin','avgB_lin','yMean_gamma','yMean_lin','exposureTime','iso','gainMultiplier','hardwareMode','fallbackMode','belichtungGemeldet','isoGemeldet','isoGesteuert','rawPPFDUncalibrated','rawPPFDFrame','rawFenster','lichtquelle','clipLevel','linearization','blackLevelLin','calibSteigung','calibOffset','calibPunkte','calibProfil','calibGeltung','calibIsoModell','calibSchwarzwertFaktor','isoModell','calibBereich','calibSpanLo','calibSpanHi','signalLevel','lichtquelleModus','profilFaktor','profilUnsicherheit','uniformityCV','qualityQ','qClip','qUniformity','qSignal','qStability','temporalCV','uRel','uSys','uRand','uCal','uProfile','uTemporal','uNoise','appVersion','diffusor','rechenProfil','kurvenFaktor','helligkeitsbereich','uKurve'];
   // v3.4.3: Spaltenumbenennung nur in der KOPFZEILE - die Snapshot-Schluessel
   // bleiben unveraendert, damit vor v3.4.3 gespeicherte Datenpunkte weiter
   // korrekt exportiert werden. 'uRel_k1' macht explizit, dass die exportierten
@@ -2966,7 +2959,7 @@ function beginMeasurementChain(){
   kalman.r=hs.constraintsApplied?2.5:8.0;
   kalman.reset();
   settleTimer.reset();gainController.reset();appFSM.reset();temporalStats.reset();ppfdMedian.reset();acceptedStreak=0;calibRawMedian.reset();
-  resetCameraStall();
+  resetCameraStall();resetRegelung();
   lastQuality=null;lastUncertainty=null;
   lastFlickerResult={isFlickering:false,modulation:"0.0",freq:"N/A"};flickerResultFresh=false;
   clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
@@ -3009,6 +3002,7 @@ function stopCamera(){
   isMeasuring=false;
   releaseWakeLock();
   clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
+  regelung.lauf=null; // v3.5.0: laufende Regelung bricht ab
   blackFrameCount=0;blackHintShown=false;resetExposureRetry();resetCameraStall();
   if(animationFrameId){cancelAnimationFrame(animationFrameId);animationFrameId=null;}
   if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}
@@ -3088,8 +3082,6 @@ document.getElementById('lightSourceSelect').addEventListener('change',e=>{
   lightDetector.unlock();
   if(hadCalib&&customCalibFactor===null){
     showError('Für „'+calibScopeLabel()+'" liegt keine Kalibrierung vor – Anzeige ist ab jetzt unkalibriert. Unter dieser Lichtquelle neu kalibrieren.');
-  }else if(customCalibFactor!==null&&calibLegacyScope){
-    showError('Aktive Kalibrierung stammt aus einer Version ohne Profilbindung und gilt streng genommen nur für die Lichtquelle, unter der sie erhoben wurde. Bei Gelegenheit neu kalibrieren.');
   }
 });
 
@@ -3146,6 +3138,190 @@ const CLIP_STEP_WAIT_MSG='Belichtung wird gerade angepasst – einen Moment wart
 // v3.4.15: Kosinus-Korrektor ist die Empfehlung (README), Papier nur
 // Notbehelf - "Diffusor verstaerken" passte nur auf Papier.
 const CLIP_HINT_MSG='Sensor dauerhaft übersteuert – Abstand zur Lampe erhöhen oder Diffusor prüfen (empfohlen: Kosinus-Korrektor; Notbehelf: 2–3 Lagen Papier).';
+// ===== v3.5.0: Belichtung laufend nachregeln (s. REG_ZIEL) =====
+// Bis v3.4.34 wurde die Belichtung nur beim Start gewaehlt. Wer das Handy erst danach in
+// die Messlage legte, mass mit einer unpassenden Zeit - und die ging in den Wert ein.
+// Ablauf: Nach dem Start einmal genau einstellen, danach erst wieder, wenn das Bild
+// REG_WARTEN_MS lang deutlich zu hell oder zu dunkel ist. Waehrenddessen gilt
+// clipStepInProgress: Anzeige gehalten, Kalibrieren und Datenpunkte gesperrt.
+// deckel: Obergrenze, nachdem Teile des Bilds uebersteuert waren (heller Fleck) - ohne sie
+// pendelte die Regelung zwischen "im Mittel zu dunkel" und "uebersteuert". Er faellt,
+// sobald es deutlich dunkler wird.
+// Auch ein ganz schwarzes Bild wird laenger belichtet: Deutet der Browser den Helligkeits-
+// bereich falsch, ist schon ein dunkles Bild ganz schwarz (HANDOFF Punkt 22).
+// Bewirkt ein Stellbefehl nichts, wird nach dem zweiten Mal nicht mehr geregelt.
+const REG_UNTEN=0.42,REG_OBEN=1.9;    // linear zum Ziel, entspricht etwa 100 bis 200 von 255
+const REG_WARTEN_MS=1000,REG_T_MAX=1000,REG_SCHRITTE=7,REG_BEFEHL_MS=5000; // Zeiten in 100 us bzw. ms
+const REG_CLIP=0.15;                  // Anteil uebersteuerter Pixel, wie 'critical' im ClippingDetector
+const BEREICH_KEY='ppfd_bereich_v1';
+const regelung={};
+function resetRegelung(){Object.assign(regelung,{erst:true,aus:false,fehler:0,seit:null,fruehestens:0,deckel:null,kurve:null,bereich:null,min:null,max:null,lauf:null});
+  // Gespeichertes Urteil (s. pruefeBereich) sofort anwenden - im Auto-Modus wird nicht geprueft.
+  gammaLUT=buildLinearLUT(gespeicherterBereich()==='voll');
+}
+function gespeicherterBereich(){
+  try{const a=JSON.parse(localStorage.getItem(BEREICH_KEY+'_'+cameraFacing));return a&&a.ua===navigator.userAgent?a.urteil:null;}catch(e){return null;}
+}
+resetRegelung();
+function regelGrenzen(){
+  if(regelung.min===null){
+    let c=null;try{c=activeStream.getVideoTracks()[0].getCapabilities()?.exposureTime;}catch(e){}
+    if(!c||!Number.isFinite(c.min)||!Number.isFinite(c.max)){regelung.aus=true;return null;}
+    regelung.min=c.min;regelung.max=Math.max(c.min,Math.min(c.max,REG_T_MAX));
+  }
+  return{min:regelung.min,max:Math.max(regelung.min,Math.min(regelung.max,regelung.deckel?.t??Infinity))};
+}
+function regelungFaellig(lin){
+  const hs=hardwareSettings,now=performance.now();
+  if(!hs?.constraintsApplied||regelung.aus||clipStepInProgress||!(lin>=0)||now<regelung.fruehestens){regelung.seit=null;return false;}
+  if(regelung.deckel){
+    if(regelung.deckel.lin===null) regelung.deckel.lin=lin;
+    else if(lin<regelung.deckel.lin*0.5) regelung.deckel=null;
+  }
+  const g=regelGrenzen();
+  if(!g) return false;
+  if(regelung.erst) return true;
+  const v=lin/REG_ZIEL_LIN,t=hs.exposureTime/EXP_UNIT;
+  if((v>=REG_UNTEN&&v<=REG_OBEN)||Math.abs(Math.log(naechsteBelichtung(t,lin,regelung.kurve,g.min,g.max)/t))<0.15){regelung.seit=null;return false;}
+  regelung.seit??=now;
+  return now-regelung.seit>=REG_WARTEN_MS;
+}
+// Mittel aus drei Bildern. Weichen sie um mehr als 4 % voneinander ab, ist die Kamera noch
+// unterwegs (altes und neues Bild gemischt) - dann bis zu REG_RUHE-mal neu ansetzen.
+// Flackert das Licht, werden sie nie gleich; dann gilt das letzte Mittel.
+const REG_RUHE=5;
+async function messeSignal(){
+  for(let n=0;;n++){
+    let kanal=0,clip=0;const l=[];
+    for(let k=0;k<3;k++){
+      if(k||n) await new Promise(r=>setTimeout(r,PWM_SAMPLE_GAP_MS));
+      ctx.drawImage(video,0,0,PROC_W,PROC_H);
+      const f=analyzeFrame(ctx.getImageData(0,0,PROC_W,PROC_H).data,PROC_W,PROC_H,8,gammaLUT,blackLevelRGB);
+      l.push(sensorSignalLin(f.avgR_lin,f.avgG_lin,f.avgB_lin));
+      kanal+=Math.max(f.avgR_gamma,f.avgG_gamma,f.avgB_gamma)/3;
+      clip=Math.max(clip,f.clippingPixels/f.sampledPixels);
+    }
+    const lin=(l[0]+l[1]+l[2])/3;
+    if(n>=REG_RUHE||Math.max(...l)-Math.min(...l)<=Math.max(0.04*lin,1e-4)) return{lin,kanal,clip};
+  }
+}
+async function regleBelichtung(lauf){
+  const track=activeStream.getVideoTracks()[0],hs=hardwareSettings;
+  const abbruch=()=>{if(!isMeasuring||regelung.lauf!==lauf) throw new Error('abgebrochen');};
+  const stelle=async t=>{
+    let timer=null;
+    try{await Promise.race([track.applyConstraints({advanced:[{exposureTime:t}]}),new Promise((_,j)=>{timer=setTimeout(()=>j(new Error('keine Antwort')),REG_BEFEHL_MS);})]);}
+    finally{clearTimeout(timer);}
+    await waitForFrames(track,VERIFY_SETTLE_MS);
+    abbruch();
+    let live;try{live=track.getSettings().exposureTime;}catch(e){}
+    const ist=Number.isFinite(live)&&live>0?live:t;
+    hs.exposureTime=ist*EXP_UNIT; // auch nach einem spaeteren Fehler passt die Zeit zum Bild
+    return ist;
+  };
+  let t=hs.exposureTime/EXP_UNIT;const von=t,punkte=[],spur=[];
+  const merke=m=>{
+    spur.push({belichtung:Math.round(t*100)/100,kanal:Math.round(m.kanal*10)/10,lin:Math.round(m.lin*1e5)/1e5,clip:Math.round(m.clip*1000)/1000});
+    if(m.lin>=SIGNAL_CRIT_LIN&&m.clip<0.05&&m.kanal<=TUNE_Y_MAX) punkte.push({t,lin:m.lin});
+  };
+  // Ein Schritt. Reagiert das Bild trotz Nachwartens nicht wie erwartet, geht es zurueck auf
+  // die vorige Zeit und noch einmal nachsehen: Ist das Bild dort wie vorher, hat die Kamera
+  // den Befehl nicht ausgefuehrt (null). Ist es anders, hat sich das Licht geaendert (Handy
+  // gerade hingelegt) - dann gelten die alten Messpunkte nicht mehr, und es geht von dort
+  // weiter. Aus ganz dunklen oder uebersteuerten Bildern laesst sich das nicht beurteilen.
+  const schritt=async(ziel,vorher)=>{
+    const alt=t,erwartet=Math.log(ziel/t);
+    t=await stelle(ziel);
+    let m=await messeSignal();abbruch();
+    const reagiert=()=>vorher.lin<SIGNAL_CRIT_LIN||vorher.clip>0.05||Math.log(Math.max(m.lin,1e-9)/vorher.lin)/erwartet>=0.3;
+    for(let k=0;k<2&&!reagiert();k++){await waitForFrames(track,300);m=await messeSignal();abbruch();}
+    if(reagiert()){merke(m);return m;}
+    t=await stelle(alt);
+    m=await messeSignal();abbruch();
+    if(Math.abs(Math.log(Math.max(m.lin,1e-9)/vorher.lin))<0.2) return null;
+    punkte.length=0;merke(m);
+    return m;
+  };
+  let grund='eingestellt';
+  await pruefeBereich(track,t,stelle);
+  abbruch();
+  let m=await messeSignal();abbruch();merke(m);
+  let ok=true;
+  for(let i=0;i<REG_SCHRITTE;i++){
+    let lin=m.lin;
+    if(m.clip>REG_CLIP){regelung.deckel={t:t/1.3,lin:null};lin=Math.max(lin,REG_ZIEL_LIN*2);}
+    else if(Math.abs(Math.log(Math.max(lin,1e-9)/REG_ZIEL_LIN))<=REG_FEIN) break;
+    const g=regelGrenzen(),neu=naechsteBelichtung(t,lin,kennlinie(punkte)||regelung.kurve,g.min,g.max);
+    if(Math.abs(Math.log(neu/t))<0.05){grund='Grenze';break;}
+    const n=await schritt(neu,m);
+    if(!n){ok=false;break;}
+    m=n;
+  }
+  // Lag das Bild schon richtig, fehlt noch die Kennlinie: einmal kuerzer und zurueck.
+  if(ok&&!kennlinie(punkte)&&!regelung.kurve&&m.lin>=SIGNAL_CRIT_LIN){
+    const g=regelGrenzen(),hier=t,neu=t*0.6>=g.min?t*0.6:Math.min(g.max,t/0.6);
+    if(Math.abs(Math.log(neu/t))>=0.15){
+      const n=await schritt(neu,m);
+      if(!n) ok=false;
+      else if(t!==hier) t=await stelle(hier);
+    }
+  }
+  if(ok) regelung.fehler=0;
+  else{grund='keine Reaktion';regelung.fehler++;if(regelung.fehler>=2) regelung.aus=true;}
+  regelung.kurve=kennlinie(punkte)||regelung.kurve;
+  diag('regelung',{ergebnis:grund,von:Math.round(von*100)/100,nach:Math.round(t*100)/100,schritte:spur,
+    kennlinie:regelung.kurve?regelung.kurve.map(q=>[Math.round(Math.exp(q.h)*100)/100,Math.round(Math.exp(q.x)*1e5)/1e5]):null,bereich:regelung.bereich,aus:regelung.aus});
+  try{document.getElementById('debugExpVal').textContent=String(document.getElementById('debugExpVal').textContent).replace(/ · Regelung .*$/,'')+' · Regelung '+Math.round(von*10)/10+'→'+Math.round(t*10)/10+(ok?'':' ('+grund+')')+' · Bereich '+regelung.bereich;}catch(e){}
+}
+function starteRegelung(){
+  const lauf=regelung.lauf={}; // resetRegelung (neue Messkette, Stopp) macht den Lauf ungueltig
+  clipStepInProgress=true;
+  regleBelichtung(lauf).catch(e=>{
+    if(regelung.lauf!==lauf) return;
+    console.warn('[PPFD] Belichtungs-Regelung:',e);
+    diag('regelung',{ergebnis:'Fehler',fehler:String(e&&e.message||e)});
+    regelung.aus=true;
+  }).then(()=>{
+    if(regelung.lauf!==lauf) return;
+    regelung.lauf=null;regelung.erst=false;regelung.seit=null;regelung.fruehestens=performance.now()+REG_WARTEN_MS;
+    clipStepInProgress=false;clipCriticalFrames=0;clipSteppedDown=false;
+    // wie nach einer Clip-Stufe: nichts aus der Zeit mit anderer Belichtung weiterverwenden
+    temporalStats.reset();ppfdMedian.reset();calibRawMedian.reset();
+  });
+}
+// Deutet der Browser den Helligkeitsbereich falsch? (HANDOFF Punkt 22, bereichUrteil)
+// Einmal je Kamera und Browser-Version mit der kuerzesten Belichtung pruefen: Das Bild ist
+// dann sicher schwarz, im Vollbereich also nahe 0, sonst bei 16. Sicher ist das nur, wenn
+// die kuerzeste Zeit hoechstens 1/100 der aktuellen betraegt und das Bild nicht schon
+// uebersteuert ist; 'begrenzt' (Schwarz bei 16) gilt erst ab 1/400, weil ein heller Punkt
+// bei 1/100 selbst noch Tonwerte um 16 ergeben kann.
+// Nennt Chrome gar keinen Bereich (vollbereich null, bei YUV-Bildern), zeichnet es wie
+// bei 16-235: nachgemessen in Chromium 159, aus Y 60 wird 51. Bei anderen Browsern ist das
+// nicht geprueft, dort bleibt es bei 'unbekannt'.
+function bereichAnnahme(roh){
+  return roh.vollbereich===null&&Number.isFinite(roh.y50)&&/Chrome\//.test(navigator.userAgent)?{...roh,vollbereich:false,angabe:'keine'}:roh;
+}
+async function pruefeBereich(track,t,stelle){
+  if(regelung.bereich) return;
+  const lies=()=>{let timer=null;return Promise.race([leseRohbild().then(bereichAnnahme),new Promise(r=>{timer=setTimeout(()=>r({fehler:'keine Antwort'}),2000);})]).finally(()=>clearTimeout(timer));};
+  let roh=await lies(),urteil=bereichUrteil(roh,false),quelle='Bild';
+  if(urteil==='unbekannt'&&roh.vollbereich===false){
+    const alt=gespeicherterBereich(),g=regelGrenzen();
+    if(alt==='voll'||alt==='begrenzt'){urteil=alt;quelle='gespeichert';}
+    else if(g&&g.min<=t/100&&(await messeSignal()).kanal<=200){
+      quelle='Dunkeltest';
+      await stelle(g.min);
+      roh=await lies();
+      if(!(roh.y50<=30)){await waitForFrames(track,300);roh=await lies();}
+      urteil=bereichUrteil(roh,g.min<=t/400);
+      await stelle(t);
+    }
+  }
+  if(quelle!=='gespeichert'&&(urteil==='voll'||urteil==='begrenzt')){try{localStorage.setItem(BEREICH_KEY+'_'+cameraFacing,JSON.stringify({ua:navigator.userAgent,urteil}));}catch(e){}}
+  regelung.bereich=urteil;
+  gammaLUT=buildLinearLUT(urteil==='voll');
+  diag('bereich',{urteil,quelle,roh});
+}
 async function stepDownExposureManual(){
   const stream=activeStream;
   const track=stream?.getVideoTracks()[0];
@@ -3271,7 +3447,7 @@ function processLoop(timestamp){
   // umgedreht). Danach zeigte sie bei jedem Licht dieselbe Zahl. Schwarz heisst im
   // Manuell-Modus schlicht: kein Licht, also 0. Es bleibt bei einem Hinweis je
   // Dunkelphase (scharf erst wieder bei brauchbarem Signal, s. unten).
-  if(yMean_gamma===0){
+  if(yMean_gamma===0&&!clipStepInProgress){ // nicht beim Dunkeltest (pruefeBereich)
     if(++blackFrameCount>=BLACK_HINT_FRAMES&&!blackHintShown){
       blackHintShown=true;
       diag('schwarzbild',{modus:hardwareSettings?.constraintsApplied?'manuell':'software'});
@@ -3287,6 +3463,7 @@ function processLoop(timestamp){
 
 
   const signalLin=sensorSignalLin(avgR_lin,avgG_lin,avgB_lin);
+  if(regelungFaellig(signalLin)) starteRegelung(); // v3.5.0
   const signalStatus=classifySignal(signalLin);
   currentSignalLevel=signalStatus.level;
   if(signalStatus.level==='ok') blackHintShown=false;
@@ -3308,7 +3485,7 @@ function processLoop(timestamp){
   document.getElementById('reliabilityVal').style.color=lastQuality.q>=0.85?'var(--green)':lastQuality.q>=0.5?'var(--amber)':'var(--red)';
   updateQualityStatus(lastQuality);
 
-  lastUncertainty=computeUncertainty({
+  lastUncertainty=computeUncertainty({uKurve:hardwareSettings?.constraintsApplied?kennlinieUnsicherheit(signalLin,regelung.kurve):0,
     calibrated:customCalibFactor!==null,
     profileU:profileUncertainty(currentLightSourceName),
     autoMode:manualLightKey==='AUTO',
@@ -3370,7 +3547,7 @@ function processLoop(timestamp){
   // v3.4.16: dauerhaft schwaches Signal nach einer Clip-Stufe -> Neustart-Hinweis.
   // v3.4.31: nicht bei ganz schwarzem Bild - da ist die Linse abgedeckt (s. oben),
   // ein Neustart hilft nicht.
-  if(yMean_gamma>0&&lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);
+  if(regelung.aus&&yMean_gamma>0&&lowSignalAfterStep(signalStatus.level)) showError(LOW_AFTER_STEP_MSG);
 
   const settleStatus=settleTimer.update();
   if(!settleStatus.isWarmedUp){
@@ -3384,7 +3561,8 @@ function processLoop(timestamp){
   if(useSoftwareGain){gainMultiplier=gainController.update(yMean_gamma,timestamp);document.getElementById('gainValue').textContent=gainMultiplier.toFixed(2)+'×';}
 
   if(timestamp-lastAiUpdate>1000){
-    if(manualLightKey!=='AUTO'){
+    if(clipStepInProgress){/* v3.5.0: Farbe erst bei passender Belichtung bestimmen */}
+    else if(manualLightKey!=='AUTO'){
       const mp=LIGHT_PROFILES[manualLightKey];
       currentFactor=mp.factor;currentLightSourceName=manualLightKey;
       document.getElementById('lightSourceVal').textContent=mp.name+' (manuell)';
@@ -3393,10 +3571,8 @@ function processLoop(timestamp){
     }else{
       const lightResult=lightDetector.detect(avgR_gamma,avgG_gamma,avgB_gamma);
       // v3.4.27: Wechselt die Auto-Erkennung das Profil, aendert sich der Rohwert.
-      // v3.4.33: Faktor des Profils, mit dem gerechnet wird (s. calcProfileKey).
-      const calcFactor=LIGHT_PROFILES[calcProfileKey(lightResult.id,lightResult.nearest)]?.factor??UNKNOWN_PROFILE.factor;
-      if(lightResult.id!==currentLightSourceName||calcFactor!==currentFactor) calibRawMedian.reset();
-      currentFactor=calcFactor;currentLightSourceName=lightResult.id;detectedNearest=lightResult.nearest;
+      if(lightResult.id!==currentLightSourceName) calibRawMedian.reset();
+      currentFactor=lightResult.factor;currentLightSourceName=lightResult.id;detectedNearest=lightResult.nearest;
       document.getElementById('lightSourceVal').textContent=lightResult.name;
       document.getElementById('spectralFactorVal').textContent='×'+currentFactor.toFixed(4);
       document.getElementById('confVal').textContent=(lightResult.conf*100).toFixed(0)+'%';
@@ -3428,16 +3604,16 @@ function processLoop(timestamp){
     // Akkumulator soll also in jedem Fall genau EINEN Schritt machen.
     flickerResultFresh=true;
     lastAiUpdate=timestamp;
-    profileSwitchPending=false; // Faktor des gewaehlten Profils ist ab diesem Frame wirksam
+    if(!clipStepInProgress) profileSwitchPending=false; // Faktor des gewaehlten Profils ist ab diesem Frame wirksam
     diagTickDue=true; // v3.4.29: einmal je Sekunde ein Zustandseintrag (am Ende des Durchlaufs)
   }
 
   const effectiveISO=hardwareSettings?.iso||ISO;
-  const calibConstant=getDynamicCalibrationConstant(hardwareSettings?.iso||ISO,hardwareSettings?.exposureTime||EXPOSURE_TIME);
+  const kFaktor=useSoftwareGain?1:kurvenFaktor(signalLin,regelung.kurve); // v3.5.0
+  const calibConstant=getDynamicCalibrationConstant(hardwareSettings?.iso||ISO)*kFaktor;
   const hSensor_lux=(yMean_lin*APERTURE_SQ)/(effectiveISO*(hardwareSettings?.exposureTime||EXPOSURE_TIME));
   const lux=hSensor_lux*calibConstant*gainMultiplier;
-  const calcProfile=calcProfileKey(currentLightSourceName,detectedNearest); // v3.4.33
-  const parVal=calculatePARFromLinear(avgR_lin,avgG_lin,avgB_lin,calcProfile);
+  const parVal=calculatePARFromLinear(avgR_lin,avgG_lin,avgB_lin,currentLightSourceName);
   const hSensor_par=(parVal*APERTURE_SQ)/(effectiveISO*(hardwareSettings?.exposureTime||EXPOSURE_TIME));
   let rawPPFD=hSensor_par*calibConstant*currentFactor*gainMultiplier;
   currentRawPPFDUncalibrated=rawPPFD;
@@ -3498,21 +3674,18 @@ function processLoop(timestamp){
     calibSpanLo:lastRange?lastRange.lo:null,
     calibSpanHi:lastRange?lastRange.hi:null,
     calibProfil:customCalibFactor===null?null:manualLightKey,
-    calibIsoModell:customCalibFactor===null?null:(calibIsoLegacy?1:ISO_MODEL),
+    calibIsoModell:customCalibFactor===null?null:ISO_MODEL,
     calibSchwarzwertFaktor:customCalibFactor===null?null:(Number.isFinite(blShift)?blShift:null), // v3.4.28
-    // v3.4.27: Rohwert-BASIS des Datenpunkts. rawPPFDUncalibrated haengt an der
-    // ISO-Kurve. Punkte OHNE dieses Feld sind nicht eindeutig: bis v3.4.21
-    // Stufenfunktion, v3.4.22-26 schon die stetige Kurve. Ohne die Kennung
-    // mischte ein gepoolter Datensatz beide Skalen, ohne dass es jemand sehen
-    // kann - tools/auswertung.js ordnet Altpunkte ueber Zeitstempel und
-    // calibIsoModell zu, so weit es geht (s. rohwertBasis dort).
+    // Rohwert-Basis des Datenpunkts (s. ISO_MODEL). Punkte OHNE dieses Feld sind aelter
+    // als v3.4.27; tools/auswertung.js ordnet sie zu, so weit es geht (s. rohwertBasis).
     isoModell:ISO_MODEL,
-    calibGeltung:customCalibFactor===null?null:(calibLegacyScope?'profilunabhaengig':'profilspezifisch'),
+    calibGeltung:customCalibFactor===null?null:'profilspezifisch',
     signalLevel:signalStatus.level,
     lichtquelleModus:manualLightKey!=='AUTO'?'manuell':'auto',
     profilFaktor:currentFactor,
     profilUnsicherheit:profileUncertainty(currentLightSourceName),
-    rechenProfil:calcProfile, // v3.4.33: weicht nur bei alten Auto-Kalibrierungen von 'lichtquelle' ab
+    kurvenFaktor:kFaktor,helligkeitsbereich:regelung.bereich, // v3.5.0
+    rechenProfil:currentLightSourceName, // seit v3.5.0 immer gleich 'lichtquelle'
     uniformityCV:frame.uniformity.cv,
     qualityQ:lastQuality?.q ?? null,
     qClip:lastQuality?.qClip ?? null,
@@ -3526,7 +3699,8 @@ function processLoop(timestamp){
     uCal:lastUncertainty?.uCal ?? null,
     uProfile:lastUncertainty?.uProfile ?? null,
     uTemporal:lastUncertainty?.uTemporal ?? null,
-    uNoise:lastUncertainty?.uNoise ?? null
+    uNoise:lastUncertainty?.uNoise ?? null,
+    uKurve:lastUncertainty?.uKurve ?? null
   };
   const isClipping=(clipStatus.level==='critical');
   // v3.4.3: Median-Vorfilter + Q-Gate vor dem Kalman.
@@ -3537,10 +3711,6 @@ function processLoop(timestamp){
   // Der Median wird auch bei gehaltenem Kalman weiter gefuettert, damit das
   // Fenster beim Zurueckkommen nicht mit veralteten Werten startet.
   const medianPPFD=ppfdMedian.push(rawPPFD);
-  // v3.4.27: Altkalibrierung nur melden, wo sie sich auswirkt (s. isoModelShift).
-  const isoShift=(calibIsoLegacy&&customCalibFactor!==null)?isoModelShift(effectiveISO):1;
-  const isoLegacyAffects=Math.abs(isoShift-1)>ISO_SHIFT_NOTICE;
-  if(isoLegacyAffects&&!isoLegacyToastShown&&settleStatus.isWarmedUp){isoLegacyToastShown=true;showError(isoLegacyMsg(effectiveISO,isoShift));}
   const qGateOpen=!lastQuality||lastQuality.qGate>=Q_GATE_HOLD;
   // v3.4.14: Waehrend stepDownExposureManual() umstellt, kommen Frames mit
   // neuer Belichtung an, die Formel teilt aber noch durch die alte - diese
@@ -3592,10 +3762,11 @@ function processLoop(timestamp){
     document.getElementById('uncertaintyVal').textContent=uText
       +(customCalibFactor===null?' · unkalibriert':'')
       +(currentLightSourceName==='UNKNOWN'&&detectedNearest&&!expStat.placeholder?' · Lichtquelle unbekannt (Profil wählen)':'')
-      +(isoLegacyAffects?' · Altkalibrierung: bei ISO '+Math.round(effectiveISO)+' '+pctSigned(isoShift)+' (neu kalibrieren)':'')
       +(Math.abs(blShift-1)>BL_SHIFT_NOTICE?' · Schwarzwert seit Kalibrierung geändert'+(Number.isFinite(blShift)?': '+pctSigned(blShift):'')+' (neu kalibrieren)':'')
       +(qGateOpen?'':' · gehalten: '+Q_WEAKEST_LABELS[lastQuality.gateWeakest])
-      +(fehlt&&!expStat.placeholder?' · '+fehlt+' nicht gemeldet':'');
+      +(fehlt&&!expStat.placeholder?' · '+fehlt+' nicht gemeldet':'')
+      +(regelung.aus&&!expStat.placeholder?' · Belichtung lässt sich nicht nachregeln':'')
+      +(!expStat.placeholder&&!clipStepInProgress&&signalLin>0&&signalLin<REG_ZIEL_LIN*REG_UNTEN?' · Bild dunkel, Wert ungenauer':'');
     setCalibRangeLine(calibRangeSuffix(lastRange));
   }else{
     document.getElementById('dliVal').textContent='DLI 12h: – · 18h: – mol·m⁻²·d⁻¹';
@@ -3691,6 +3862,7 @@ updateTrainCount();
 initTrainDevice();
 initTrainDiffusor();
 migrateCalibrationStorage();
+meldeAltkalibrierung();
 initLightSourceSelect();
 updateBlackLevelNote();
 // v3.4.0 (PWA): Service Worker registrieren - Offline-Betrieb und

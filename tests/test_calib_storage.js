@@ -28,12 +28,12 @@ const ctxStub={getContext:()=>({drawImage(){},getImageData:()=>({data:new Uint8C
 const api=new Function('localStorage','document','window','navigator','console','requestAnimationFrame','performance','alert','confirm',
   src+`
   ;return {get customCalibFactor(){return customCalibFactor;},get calibOffset(){return calibOffset;},
-    get calibPoints(){return calibPoints;},get calibLegacyScope(){return calibLegacyScope;},
+    get calibPoints(){return calibPoints;},get calibVeraltet(){return calibVeraltet;},
     get manualLightKey(){return manualLightKey;}, set manualLightKey(v){manualLightKey=v;},
     get cameraFacing(){return cameraFacing;}, set cameraFacing(v){cameraFacing=v;},
     calibStorageKey,calibLegacyKey,loadCalib,resetCalibration,computeCalib2,CALIB2_KEY,
     get calibP1(){return calibP1;},get calibP2(){return calibP2;},get calibFit(){return calibFit;},
-    calibRangeStatus,calibRangeSuffix,setCalibRangeLine,loadCalibFactor,CALIB_KEY,
+    calibRangeStatus,calibRangeSuffix,setCalibRangeLine,CALIB_KEY,meldeAltkalibrierung,ISO_MODEL,
     PROC_W,PROC_H,
     applyCalibration,saveTrainPoint,settleTimer,SETTLE_WAIT_MSG,TRAINDATA_KEY,
     get isMeasuring(){return isMeasuring;},set isMeasuring(v){isMeasuring=v;},
@@ -60,7 +60,7 @@ t('Schluessel enthaelt Kamera UND Lichtprofil', ()=>{
 t('Kalibrierung unter Profil A ist unter Profil B NICHT aktiv', ()=>{
   for(const k of Object.keys(store)) delete store[k];
   api.cameraFacing='user'; api.manualLightKey='LED_GROW';
-  store['ppfd_calib2_v1_user_LED_GROW']=JSON.stringify({p1:{raw:200,ref:300},p2:null});
+  store['ppfd_calib2_v1_user_LED_GROW']=JSON.stringify({p1:{raw:200,ref:300},p2:null,isoModel:3});
   api.loadCalib();
   assert.ok(Math.abs(api.customCalibFactor-1.5)<1e-9,'LED_GROW kalibriert, slope='+api.customCalibFactor);
   api.manualLightKey='SUNLIGHT';
@@ -71,32 +71,22 @@ t('Kalibrierung unter Profil A ist unter Profil B NICHT aktiv', ()=>{
 t('Rueckwechsel auf Profil A stellt die Kalibrierung wieder her', ()=>{
   api.manualLightKey='LED_GROW'; api.loadCalib();
   assert.ok(Math.abs(api.customCalibFactor-1.5)<1e-9);
-  assert.strictEqual(api.calibLegacyScope,false);
 });
 
-t('Alter profil-unabhaengiger Eintrag wird weiter benutzt, aber markiert', ()=>{
-  for(const k of Object.keys(store)) delete store[k];
-  api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';
-  store['ppfd_calib2_v1_user']=JSON.stringify({p1:{raw:100,ref:250},p2:null});
+t('v3.5.0: Kalibrierungen aus aelteren Versionen wirken nicht mehr, bleiben aber liegen und werden angezeigt', ()=>{
+  const p={p1:{raw:100,ref:250},p2:null};
+  for(const [k,v] of [['ppfd_calib2_v1_user_SUNLIGHT',JSON.stringify({...p,isoModel:2,autoModel:2})],['ppfd_calib2_v1_user_SUNLIGHT',JSON.stringify(p)],
+    ['ppfd_calib2_v1_user',JSON.stringify(p)],['ppfd_calibFactor_v2_user','3.25']]){
+    for(const x of Object.keys(store)) delete store[x];
+    api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';store[k]=v;
+    api.loadCalib();
+    assert.strictEqual(api.customCalibFactor,null,k+' wird noch angewendet');
+    assert.strictEqual(api.calibVeraltet,true,k);
+    assert.strictEqual(store[k],v,'Altbestand veraendert');
+  }
+  store['ppfd_calib2_v1_user_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:400},p2:null,isoModel:3});
   api.loadCalib();
-  assert.ok(Math.abs(api.customCalibFactor-2.5)<1e-9,'Legacy muss greifen, nicht verworfen werden');
-  assert.strictEqual(api.calibLegacyScope,true,'muss als profilunabhaengig markiert sein');
-});
-
-t('Profilspezifischer Eintrag schlaegt den Legacy-Eintrag', ()=>{
-  store['ppfd_calib2_v1_user_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:400},p2:null});
-  api.loadCalib();
-  assert.ok(Math.abs(api.customCalibFactor-4.0)<1e-9,'slope='+api.customCalibFactor);
-  assert.strictEqual(api.calibLegacyScope,false);
-});
-
-t('Ganz alter Steigungs-Faktor (v2) wird als Legacy erkannt', ()=>{
-  for(const k of Object.keys(store)) delete store[k];
-  api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';
-  store['ppfd_calibFactor_v2_user']='3.25';
-  api.loadCalib();
-  assert.ok(Math.abs(api.customCalibFactor-3.25)<1e-9);
-  assert.strictEqual(api.calibLegacyScope,true);
+  assert.strictEqual(api.customCalibFactor,4);assert.strictEqual(api.calibVeraltet,false);
 });
 
 t('resetCalibration raeumt alle drei Storage-Generationen', ()=>{
@@ -104,12 +94,11 @@ t('resetCalibration raeumt alle drei Storage-Generationen', ()=>{
   api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';
   store['ppfd_calibFactor_v2_user']='2.0';
   store['ppfd_calib2_v1_user']=JSON.stringify({p1:{raw:100,ref:200},p2:null});
-  store['ppfd_calib2_v1_user_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:300},p2:null});
+  store['ppfd_calib2_v1_user_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:300},p2:null,isoModel:3});
   api.resetCalibration();
   assert.strictEqual(Object.keys(store).length,0,'uebrig: '+JSON.stringify(Object.keys(store)));
   api.loadCalib();
   assert.strictEqual(api.customCalibFactor,null);
-  assert.strictEqual(api.calibLegacyScope,false);
 });
 
 t('REGRESSION v3.4.8: resetCalibration raeumt ALLE Lichtprofile der Kamera', ()=>{
@@ -120,10 +109,10 @@ t('REGRESSION v3.4.8: resetCalibration raeumt ALLE Lichtprofile der Kamera', ()=
   for(const k of Object.keys(store)) delete store[k];
   api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';
   for(const [p,ref] of [['SUNLIGHT',300],['LED_GROW',400],['SODIUM_HPS',500],['AUTO',600]]){
-    store['ppfd_calib2_v1_user_'+p]=JSON.stringify({p1:{raw:100,ref},p2:null});
+    store['ppfd_calib2_v1_user_'+p]=JSON.stringify({p1:{raw:100,ref},p2:null,isoModel:3});
   }
   // Andere Kamera: eigener Sensor, eigene Kalibrierung - muss ueberleben.
-  store['ppfd_calib2_v1_environment_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:700},p2:null});
+  store['ppfd_calib2_v1_environment_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:700},p2:null,isoModel:3});
 
   api.resetCalibration();
 
@@ -133,14 +122,13 @@ t('REGRESSION v3.4.8: resetCalibration raeumt ALLE Lichtprofile der Kamera', ()=
   for(const p of ['SUNLIGHT','LED_GROW','SODIUM_HPS','AUTO']){
     api.manualLightKey=p; api.loadCalib();
     assert.strictEqual(api.customCalibFactor,null,'Profil '+p+' traegt noch eine Kalibrierung');
-    assert.strictEqual(api.calibLegacyScope,false,'Profil '+p+' faellt auf einen Legacy-Eintrag zurueck');
   }
 });
 
 t('Zwei-Punkt-Fit ueberlebt den Roundtrip durch den Storage', ()=>{
   for(const k of Object.keys(store)) delete store[k];
   api.cameraFacing='user'; api.manualLightKey='SODIUM_HPS';
-  store['ppfd_calib2_v1_user_SODIUM_HPS']=JSON.stringify({p1:{raw:100,ref:90},p2:{raw:900,ref:1010}});
+  store['ppfd_calib2_v1_user_SODIUM_HPS']=JSON.stringify({p1:{raw:100,ref:90},p2:{raw:900,ref:1010},isoModel:3});
   api.loadCalib();
   assert.ok(Math.abs(api.customCalibFactor-1.15)<1e-9,'slope');
   assert.ok(Math.abs(api.calibOffset-(-25))<1e-9,'offset='+api.calibOffset);
@@ -314,7 +302,7 @@ console.log('== Bereichswarnung: Verdrahtung (v3.4.10) ==');
 t('loadCalib() fuehrt die Stuetzstellen mit', ()=>{
   for(const k of Object.keys(store)) delete store[k];
   api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';
-  store['ppfd_calib2_v1_user_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:90},p2:{raw:900,ref:1010}});
+  store['ppfd_calib2_v1_user_SUNLIGHT']=JSON.stringify({p1:{raw:100,ref:90},p2:{raw:900,ref:1010},isoModel:3});
   api.loadCalib();
   assert.ok(api.calibP1&&api.calibP2,'Punkte nicht uebernommen - Bereich waere immer unbekannt');
   assert.strictEqual(api.calibP1.raw,100);
@@ -334,15 +322,6 @@ t('resetCalibration() raeumt auch die Stuetzstellen', ()=>{
   assert.strictEqual(api.calibP2,null);
   assert.strictEqual(api.calibFit,null);
   assert.strictEqual(api.calibRangeStatus(500,api.calibP1,api.calibP2,api.calibFit).state,'uncalibrated');
-});
-
-t('Legacy-Kalibrierung ohne Punkte behauptet keinen Bereich', ()=>{
-  for(const k of Object.keys(store)) delete store[k];
-  api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';
-  store['ppfd_calibFactor_v2_user']='2.5';   // reiner Steigungs-Faktor, keine Punkte
-  api.loadCalib();
-  assert.ok(api.customCalibFactor!==null,'Vorbedingung: Legacy-Faktor greift');
-  assert.strictEqual(api.calibP1,null,'ein Faktor ohne Punkte darf keine Stuetzstellen vortaeuschen');
 });
 
 t('Der Warntext nennt Zahlen und unterscheidet die Zustaende', ()=>{
@@ -374,47 +353,12 @@ t('Der Bereich landet im CSV-Export', ()=>{
   assert.ok(/calibBereich:lastRange\?/.test(skript),'Feld wird nie befuellt');
 });
 
-console.log('== Legacy-Faktor: Bereichsauskunft (v3.4.11) ==');
-
-t('REGRESSION: v3.3.x-Faktor meldet nicht mehr "uncalibrated"', ()=>{
-  // Pfad 3 in loadCalib() (CALIB_KEY, reiner Steigungs-Faktor ohne Punkte)
-  // liess calibFit auf null. calibRangeStatus meldete daraufhin
-  // 'uncalibrated', WAEHREND customCalibFactor gesetzt war - im CSV stand
-  // calibBereich='uncalibrated' neben einer gefuellten Spalte calibSteigung.
-  for(const k of Object.keys(store)) delete store[k];
-  api.cameraFacing='user'; api.manualLightKey='SUNLIGHT';
-  store['ppfd_calibFactor_v2_user']='2.5';
-  api.loadCalib();
-  assert.ok(api.customCalibFactor!==null,'Vorbedingung: Faktor greift');
-  assert.ok(api.calibFit,'calibFit fehlt - Bereichsauskunft widerspricht der Kalibrierung');
-  assert.strictEqual(api.calibFit.slope,2.5);
-  assert.strictEqual(api.calibFit.offset,0,'ein reiner Faktor ist offsetfrei');
-  const r=api.calibRangeStatus(500,api.calibP1,api.calibP2,api.calibFit);
-  assert.strictEqual(r.state,'unknown','erwartet: kalibriert, aber Bereich unbeurteilbar');
-});
-
-t('Der synthetisierte Fit erzeugt keine Null-Zone und keinen Warntext', ()=>{
-  const r=api.calibRangeStatus(1,api.calibP1,api.calibP2,api.calibFit);
-  assert.strictEqual(r.zeroAt,0,'offsetfreier Fit darf keine Null-Zone haben');
-  assert.strictEqual(api.calibRangeSuffix(r),'','unbekannter Bereich darf nicht warnen');
-});
-
 t('Ohne jede Kalibrierung bleibt es bei "uncalibrated"', ()=>{
   for(const k of Object.keys(store)) delete store[k];
   api.loadCalib();
   assert.strictEqual(api.customCalibFactor,null);
   assert.strictEqual(api.calibFit,null,'ohne Kalibrierung darf kein Fit erfunden werden');
   assert.strictEqual(api.calibRangeStatus(500,null,null,api.calibFit).state,'uncalibrated');
-});
-
-t('migrateCalibrationStorage() raeumt CALIB_KEY NICHT - der Pfad bleibt erreichbar', ()=>{
-  // Festgehalten, weil die Annahme "der Pfad stirbt aus" nicht stimmt: die
-  // Migration entfernt nur den unversionierten v1-Schluessel.
-  const skript=html.match(/<script>([\s\S]*)<\/script>/)[1];
-  const mig=skript.slice(skript.indexOf('function migrateCalibrationStorage'));
-  const koerper=mig.slice(0,mig.indexOf('\n}')+2);
-  assert.ok(/'ppfd_calibFactor_'\+f/.test(koerper),'Migration fasst den v1-Schluessel nicht mehr an');
-  assert.ok(!/v2/.test(koerper),'Migration raeumt jetzt auch CALIB_KEY - Kommentar in loadCalib() nachziehen');
 });
 
 console.log('== Bereichswarnung: eigene Zeile (v3.4.11) ==');

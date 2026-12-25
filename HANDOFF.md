@@ -10,7 +10,7 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 |---|---|---|---|
 | 1 | Keine Prüfung mit echter Handykamera | Validierung | **offen** – braucht Geräte |
 | 2 | Konstanten und Gewichte unbelegt | Validierung | **offen** – braucht PAR-Meter, ≥ 10 Sitzungen |
-| 3 | −2-%-Stufe bei 1/30 s | Messfehler (klein) | entschieden: bleibt, bis Referenzdaten vorliegen |
+| 3 | −2-%-Stufe bei 1/30 s | Messfehler (klein) | **erledigt** (v3.5.0): gestrichen |
 | 4 | Schwarzwert nach dem Kalibrieren | Messfehler (klein) | **erledigt** (v3.4.28) |
 | 5 | „Manuell“ ist in Chrome nicht wirklich belegt | Fehlklassifikation (gerätabhängig) | **offen** – A17 und A20s befolgen die Befehle nachweislich, eine allgemeine Prüfung fehlt |
 | 6 | Manuell-Modus ohne ISO-Steuerung | ungeklärt | gekennzeichnet (v3.4.28); Klärung braucht Gerät |
@@ -26,10 +26,10 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 | 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29–31), erste Aufzeichnungen von A17 und A20s ausgewertet |
 | 17 | Wert bei „Signal: Zu dunkel“ sieht aus wie eine Messung | Anzeige | **offen** – Umsetzung |
 | 18 | Software-Gain-Regler ohne Nutzen | Produktentscheidung | **offen** |
-| 19 | Wert hängt von der Belichtungszeit ab (A17, A20s) | Messfehler (groß) | **offen – wichtigster nächster Schritt** |
+| 19 | Wert hängt von der Belichtungszeit ab (A17, A20s) | Messfehler (groß) | **umgesetzt** (v3.5.0) – Prüfung an A17 und A20s ist der **wichtigste nächste Schritt** |
 | 20 | Flacker-Warnung ohne Flackern (A20s, A17) | Fehlalarm | **erledigt** (v3.4.32) – Test an wirklich flackernder Lampe offen |
 | 21 | Stehendes Bild, Farblicht, „Unbekannt“, Platzhalter-Zahl, CSV-Angaben | Review | **erledigt** (v3.4.33) – am Gerät noch nicht geprüft |
-| 22 | Helligkeitsbereich der Kamera vom Browser falsch gedeutet (A20s, evtl. A17) | Messfehler (groß) | **Ursache gefunden** (v3.4.34), Behebung folgt mit Punkt 19 |
+| 22 | Helligkeitsbereich der Kamera vom Browser falsch gedeutet (A20s, evtl. A17) | Messfehler (groß) | **umgesetzt** (v3.5.0) – Beweis am Gerät offen |
 
 Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS in Großbuchstaben, daraus wurde „ΜMOL“ – gelesen als mmol, Faktor 1000 beim Eintippen der Referenz.
 
@@ -73,6 +73,8 @@ Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS 
 **Empfehlung:** (a), bis Referenzdaten zeigen, ob überhaupt ein belichtungsabhängiger Faktor nötig ist. Nur zusammen mit Punkt 2 anfassen.
 
 **Entscheidung (v3.4.28):** (a) – bleibt. Wiedervorlage mit Punkt 2.
+
+**Erledigt (v3.5.0):** (c), gestrichen. Seit die App die Belichtung laufend regelt (Punkt 19), liegt 1/30 s mitten im normalen Bereich; der Sprung wäre bei jeder schwachen Lampe aufgetreten. Die Rohwert-Basis wechselte ohnehin.
 
 ## 4. Schwarzwert messen oder löschen nach dem Kalibrieren
 
@@ -283,6 +285,19 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 
 ## 19. Wert hängt von der Belichtungszeit ab (A17, A20s)
 
+**Umgesetzt (v3.5.0), am echten Gerät noch nicht geprüft.** `regleBelichtung` stellt die Belichtung laufend so ein, dass der hellste Farbkanal im Mittel bei 150 liegt (`REG_ZIEL`), und der Wert ergibt sich aus der nötigen Zeit.
+
+- **Wann:** direkt nach dem Start einmal genau (auf 15 % linear), danach, wenn das Bild 1 s außerhalb von etwa 100–200 liegt. Innerhalb davon gleicht die Kennlinie aus. Höchstzeit 100 ms.
+- **Kennlinie:** Die Schritte der Regelung liefern Paare aus Zeit und Helligkeit (`kennlinie`). `kurvenFaktor` rechnet den Rohwert damit auf den Wert am Ziel um. Punkte mit Steigung außerhalb 0,5–5 gelten als „Licht hat sich währenddessen geändert“ und werden verworfen. **Schwäche:** Ändert sich das Licht nur mäßig, während geregelt wird, entsteht eine etwas falsche Kennlinie; sie gilt bis zum nächsten Nachregeln. Nahe am Ziel wirkt sie sich kaum aus.
+- **Unsicherheit:** `kennlinieUnsicherheit` (CSV `uKurve`) wächst, je weiter das Bild vom Ziel und von gemessenen Punkten entfernt ist. Schätzung, keine Messung.
+- **Rohwert-Basis:** `ISO_MODEL` 3. Ältere Kalibrierungen werden nicht mehr angewendet (nicht umrechenbar) und einmal gemeldet; die Sonderwege für Altbestände (Kalibrierung ohne Lichtprofil, reiner Faktor, ISO-Stufen, altes „Unbekannt“) sind damit entfallen.
+- **Simulation:** mit den Kurven von A17 und A20s bleibt Anzeige durch Licht über Faktor 1000 auf etwa 2 % gleich. Das zeigt, dass die Rechnung stimmt, **nicht**, dass echte Handys sich so verhalten: Die Testkamera setzt voraus, dass Zeit und Licht gleich wirken und die Kurve fest ist.
+- **Was bleibt:** ein fester Faktor je Gerät (Blende, Empfindlichkeit, Papier). Aus den Aufzeichnungen vom 25.12. gerechnet dürfte Birne 1 bei 25 cm am A17 etwa 7–8 und am A20s etwa 4–5 µmol zeigen. Das ist Sache der Kalibrierung.
+
+**Prüfung am Gerät:** Birne 1 bei 25 und 11 cm, je 15 s warten. Erwartet: an **beiden** Handys das 4,0- bis 5,2-Fache. Danach Protokoll exportieren: `regelung` (Schritte, `ergebnis`), `bereich`.
+
+**Vorgeschichte und Messdaten:**
+
 **Befund (Protokolle 24.12.2026, v3.4.30):** Bei sehr wahrscheinlich gleichem Licht liefert die Formel je nach Belichtungszeit verschiedene Werte: A17 1,2 (4 ms) bis 6,2 µmol (20 ms), A20s 0,13 (4 ms) bis 6,2 µmol (60 ms). Tabelle im README („Bekannte Grenzen“, Punkt 7). Die sRGB-linearisierte Helligkeit müsste proportional zur Zeit wachsen (Exponent 1); gemessen sind es im Mittel 2,0 (A17) und 2,4 (A20s), im Dunkeln steiler, im Hellen flacher.
 
 **Bestätigt mit v3.4.31 (24.12.2026):** Von 4 auf 16 ms (vierfache Zeit) stieg die linearisierte Helligkeit am A17 auf das 18-Fache (Y 16,5 → 88,2), am A20s auf das 52-Fache (2,5 → 56,1). Umgerechnet zeigte dasselbe Licht 1,2 bzw. 5,6 µmol (A17) und 0,23 bzw. 3,1 µmol (A20s).
@@ -354,6 +369,8 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 - Der blaue Kanal ist in dunklen Bildern 0 und in hellen 38. Genau das macht ein Abschneiden unter 16.
 - Rechnet man die Streckung zurück, verhalten sich beide Handys gleich: Von 4 auf 16 ms steigt die linearisierte Helligkeit am A17 auf das 8,2-Fache und am A20s auf das 8,3-Fache, statt auf das 18,5- und 67-Fache.
 
+**Umgesetzt (v3.5.0):** `pruefeBereich` entscheidet je Kamera und Browser-Kennung einmal (`ppfd_bereich_v1_…`). Meldet der Browser `fullRange: false` (oder nennt Chrome gar nichts, was es genauso zeichnet: nachgemessen in Chromium 159, aus 60 wird 51), genügt ein Bild mit Werten deutlich unter 16; sonst belichtet die App kurz mit der kleinstmöglichen Zeit und liest das Rohbild: nahe 0 → `voll` (die Umrechnungstabelle macht die Streckung rückgängig), um 16 → `begrenzt` (nichts zu tun), alles andere → `unbekannt` (es wird wie bisher gerechnet). Was unter 16 lag, ist verloren und bleibt 0. Bei der Zielhelligkeit 150 macht die Korrektur nur noch wenige Prozent aus; wichtig ist sie bei schwachem Licht an der Höchstzeit und für den Schwarzwert.
+
 **Offen:**
 - Ob die Kameras wirklich Vollbereich liefern, zeigt erst das Rohbild. Seit v3.4.34 steht es alle 5 s im Protokoll (`rohbild`): Viele Bildpunkte unter 16 (`unter16`) bei `vollbereich: false` beweisen den Fehler.
 - **A17:** Ab Android 13 könnte Chrome den Bereich richtig übernehmen. Die gleiche Kurve wie am A20s spricht dagegen, beweist es aber nicht.
@@ -367,5 +384,5 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 - **Reine Funktionen** gehören zwischen `/* ===PURE-PIPELINE-BEGIN=== */` und `…-END`, sonst sieht `test_pipeline.js` sie nicht. Neue Funktionen dort in die Export-Liste oben im Test eintragen.
 - **Ablauf prüfen** statt nur Funktionen: `tests/test_messablauf.js` fährt das echte Skript mit simulierter Kamera, Frames und Uhr. Neue Fehler im Zusammenspiel dort als Regressionstest anlegen; gegen den Stand vor dem Fix laufen lassen (`node tests/test_messablauf.js pfad/zu/alter/index.html`), um zu sehen, dass der Test den Fehler wirklich fängt.
 - **Rohwert-Basis:** Alles, was `rawPPFDUncalibrated` verändert (Konstanten, ISO-/Belichtungsfaktoren, Schwarzwert, PAR-Gewichte), entwertet gespeicherte Kalibrierungen und mischt Trainingsdaten. Dann das Modell-Kennzeichen (`ISO_MODEL`, CSV `isoModell`) hochzählen und `tools/auswertung.js` nachziehen.
-- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 446 Tests in v3.4.34). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
-- **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`). Seit v3.4.31: je Kamerastart ein eigener Track, der nach `stop()` keine Befehle mehr annimmt; `app.sichtbar(false)` schickt die App in den Hintergrund; `app.lauf(s)` lässt Messschleife *und* Uhr laufen (`frames(n)` allein löst keine Timer aus); `androidKamera()` ist eine Kamera nach dem Chrome-Quellcode (`verloren:1` verliert den ersten Belichtungsbefehl wie A17 und A20s; ihre Kennlinie ist sRGB, sagt also nichts über die Genauigkeit; mit `kurve:KURVEN.A17` bzw. `.A20s` folgt sie seit v3.4.33 den gemessenen Kurven aus Punkt 19, mit `farbe:[r,g,b]` liefert sie farbiges Licht, `app.einfrieren(true)` hält ihr Bild an). Sie ist ein Modell: Ein echtes Handy ersetzt sie nicht.
+- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 447 Tests in v3.5.0). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
+- **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`). Seit v3.4.31: je Kamerastart ein eigener Track, der nach `stop()` keine Befehle mehr annimmt; `app.sichtbar(false)` schickt die App in den Hintergrund; `app.lauf(s)` lässt Messschleife *und* Uhr laufen (`frames(n)` allein löst keine Timer aus); `androidKamera()` ist eine Kamera nach dem Chrome-Quellcode (`verloren:1` verliert den ersten Belichtungsbefehl wie A17 und A20s; ihre Kennlinie ist sRGB, sagt also nichts über die Genauigkeit; mit `kurve:KURVEN.A17` bzw. `.A20s` folgt sie seit v3.4.33 den gemessenen Kurven aus Punkt 19, mit `farbe:[r,g,b]` liefert sie farbiges Licht, `app.einfrieren(true)` hält ihr Bild an; seit v3.5.0 ahmt `bereich:{streckung:true}` den Bereichsfehler nach, `taub:n=>…` Befehle, die nur scheinbar wirken, und `fleck:true` helle Stellen im Bild). Einzelne Tests: `NUR='Muster' node tests/test_messablauf.js`. Sie ist ein Modell: Ein echtes Handy ersetzt sie nicht.
