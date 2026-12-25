@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.4.33</title>
+<title>PPFD Meter Pro v3.4.34</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,10 +96,11 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.4.33</span>
+  <span class="app-title">PPFD Meter Pro v3.4.34</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
+  <button class="calib-btn" id="updateHint" style="display:none;margin:0 0 10px;border-color:var(--amber);color:var(--amber)" onclick="neueVersionLaden()">🔄 Neue Version verfügbar – hier tippen zum Neuladen</button>
   <div class="ppfd-card" id="ppfdCard">
     <div class="warmup-overlay" id="warmupOverlay">
       <span id="warmupTitle" style="font-family:var(--mono);font-size:12px;color:var(--purple)">KAMERA STELLT SICH EIN...</span>
@@ -214,7 +215,7 @@
   </div>
 
   <div class="calib-note">
-    v3.4.33 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.4.34 · Exakte sRGB-EOTF (IEC 61966-2-1) · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
     Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
     Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab gemeldetem Wert · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
@@ -247,6 +248,7 @@
     Auto-Belichtung ist nie eine Messung (immer Platzhalter) · Abgedeckte Linse: Manuell-Modus bleibt, Anzeige 0 · Belichtung stellt sich bis zu 3× selbst neu ein, sobald Licht da ist · Auswertung ohne Auto-Punkte<br>
     Flacker-Warnung nur noch bei echten Streifen, in beiden Bildrichtungen<br>
     Stehendes Kamerabild wird erkannt (kein Messwert, Kalibrieren gesperrt) · Belichtung nach dem hellsten Farbkanal · Flacker-Prüfung ohne Pausen · Fremde Lichtfarbe heißt „Unbekannt“ · Export: App-Version und Diffusor<br>
+    Hinweis auf eine neue App-Version · Diagnose: Rohbild der Kamera und Helligkeitsbereich<br>
     <span id="deviceInfo">Gerät: wird erkannt...</span>
   </div>
 </main>
@@ -1651,7 +1653,7 @@ let toastQueue=[],toastActive=false,toastLast=null;
 // also ausgerechnet Kamerastart und Belichtungs-Rampe.
 // Kein Eintrag darf die Messung stoeren: diag() faengt alles ab.
 const DIAG_MAX=6000;
-const DIAG_ROUTINE=new Set(['zustand','kamerabilder']);
+const DIAG_ROUTINE=new Set(['zustand','kamerabilder','rohbild']);
 const DIAG_CAM_STALE_MS=2000; // so lange kein neues Bild -> Bildrate gilt nicht mehr
 const diagLog=[];
 let diagT0=null,diagStartIso=null,diagDropped=0,diagTickDue=false;
@@ -1803,6 +1805,41 @@ function startDiagFrameCounter(stream){
     try{video.requestVideoFrameCallback(cb);}catch(e){}
   };
   try{video.requestVideoFrameCallback(cb);}catch(e){diag('kamerabilder',{verfuegbar:false,fehler:String(e)});}
+}
+// ===== v3.4.34: Rohbild der Kamera (HANDOFF Punkt 22) =====
+// Android-Kameras liefern Helligkeit laut Android-Dokumentation im Vollbereich 0-255
+// (JFIF). Chrome uebernimmt diese Angabe erst ab Android 13, davor nimmt es fest den
+// Bereich 16-235 an (VideoCaptureCamera2.java: dataSpace=0 -> REC601 LIMITED). Dann
+// rechnet der Browser beim Zeichnen (v-16)*255/219: Dunkles wird zu dunkel, alles unter
+// 16 wird 0, alles ueber 235 wird 255. In Chromium 159 nachgestellt. Ob die Kamera eines
+// Handys wirklich im Vollbereich liefert, zeigt nur das Rohbild VOR dieser Umrechnung -
+// dafuer VideoFrame.copyTo(). Hier nur fuers Protokoll, aendert keinen Messwert.
+//   vollbereich: was der Browser annimmt. unter16/ueber235: Anteil der Bildpunkte, die es
+//   im Bereich 16-235 (von Rauschen abgesehen) nicht geben duerfte.
+const ROHBILD_ABSTAND_MS=5000;
+const rohbild={laeuft:false,naechstes:0};
+async function leseRohbild(){
+  if(typeof VideoFrame!=='function') return{fehler:'kein VideoFrame'};
+  let f=null;
+  try{
+    f=new VideoFrame(video);
+    const cs=f.colorSpace||{},out={format:f.format??null,vollbereich:cs.fullRange??null,matrix:cs.matrix??null};
+    if(!/^(I420|I422|I444|NV12)/.test(String(f.format))) return out; // kein lesbares Y
+    const buf=new Uint8Array(f.allocationSize()),lay=await f.copyTo(buf);
+    const w=f.visibleRect?.width??f.codedWidth,h=f.visibleRect?.height??f.codedHeight,hist=new Uint32Array(256);
+    let n=0,sum=0;
+    for(let y=0;y<h;y+=2) for(let x=0,o=lay[0].offset+y*lay[0].stride;x<w;x+=2){const v=buf[o+x];hist[v]++;sum+=v;n++;}
+    const perz=p=>{let c=0;for(let i=0;i<256;i++){c+=hist[i];if(c>=p*n) return i;}return 255;};
+    const anteil=(a,b)=>{let c=0;for(let i=a;i<=b;i++) c+=hist[i];return Math.round(c/n*1000)/1000;};
+    return Object.assign(out,{yMittel:Math.round(sum/n*10)/10,y1:perz(0.01),y50:perz(0.5),y99:perz(0.99),unter16:anteil(0,15),ueber235:anteil(236,255)});
+  }catch(e){return{fehler:(e&&e.name||'Fehler')+': '+(e&&e.message||e)};}
+  finally{try{if(f) f.close();}catch(e){}}
+}
+function rohbildProtokoll(yAnzeige){
+  const now=performance.now();
+  if(rohbild.laeuft||now<rohbild.naechstes) return;
+  rohbild.laeuft=true;rohbild.naechstes=now+ROHBILD_ABSTAND_MS;
+  leseRohbild().then(d=>diag('rohbild',Object.assign(d,{yAnzeige:Math.round(yAnzeige*10)/10}))).finally(()=>{rohbild.laeuft=false;});
 }
 function appVersion(){return (String(document.title||'').match(/v(\d+\.\d+\.\d+)/)||[])[1]||null;}
 function diagExportText(){
@@ -3616,6 +3653,7 @@ function processLoop(timestamp){
   // trotzdem falsch sein; was die Kamera wirklich tut, zeigt nur 'bild'.
   if(diagTickDue){
     diagTickDue=false;
+    rohbildProtokoll(yMean_gamma); // v3.4.34
     let tr=null;try{tr=activeStream?.getVideoTracks()[0]||null;}catch(e){}
     diag('zustand',{
       modus:hardwareSettings?.constraintsApplied?'manuell':'software',
@@ -3658,9 +3696,24 @@ updateBlackLevelNote();
 // v3.4.0 (PWA): Service Worker registrieren - Offline-Betrieb und
 // Installierbarkeit ("Zum Startbildschirm hinzufügen"). Kein hartes
 // Erfordernis: bei Fehler (z.B. file://) läuft die App normal weiter.
+// v3.4.34: Der Service Worker liefert die App aus dem Cache. Eine neue Version wird im
+// Hintergrund geladen und gilt erst nach dem naechsten Laden - bisher ohne jeden Hinweis
+// (Feldtest vom 25.12.2026 lief deshalb mit v3.4.31, obwohl v3.4.33 online war). Jetzt
+// steht oben ein Knopf. Von selbst laedt die App nicht neu: Das braeche eine laufende
+// Messung ab und verwuerfe das Diagnose-Protokoll. Beim allerersten Besuch uebernimmt
+// der Service Worker auch, da ist aber nichts veraltet (vorher gab es keinen).
+function neueVersionLaden(){
+  if(diagLog.length>0&&!confirm('Neue Version laden? Messung und Diagnose-Protokoll dieser Sitzung gehen dabei verloren (vorher ggf. exportieren).')) return;
+  location.reload();
+}
 if('serviceWorker' in navigator){
+  const hatteSW=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hatteSW) document.getElementById('updateHint').style.display='block';});
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js').catch(e=>console.warn('[PPFD] SW-Registrierung:',e));
+    navigator.serviceWorker.register('sw.js').then(reg=>{
+      // Eine installierte App bleibt oft tagelang offen: beim Zurueckkehren nachsehen.
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden) reg.update().catch(()=>{});});
+    }).catch(e=>console.warn('[PPFD] SW-Registrierung:',e));
   });
 }
 </script>

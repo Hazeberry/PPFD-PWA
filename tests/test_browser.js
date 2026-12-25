@@ -10,19 +10,23 @@ const output = path.resolve(__dirname, '../test-results/browser');
 
 const root = path.resolve(__dirname, '..');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png' };
-const server = http.createServer(async (req, res) => {
+// state.newVersion: serve sw.js with another cache name, as after a release.
+const createServer = state => http.createServer(async (req, res) => {
   try {
     const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
     if (pathname === '/favicon.ico') { res.writeHead(204).end(); return; }
     const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
     if (!file.startsWith(root + path.sep)) { res.writeHead(403).end(); return; }
-    const data = await fs.readFile(file);
+    let data = await fs.readFile(file);
+    if (state.newVersion && pathname === '/sw.js') data = data.toString().replace(/(CACHE='ppfd-v[^']*)'/, "$1-test'");
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
     res.end(data);
   } catch { res.writeHead(404).end(); }
 });
+const server = createServer({});
+const listen = instance => new Promise((resolve, reject) => { instance.once('error', reject); instance.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${instance.address().port}`)); });
 
-const names = { camera: 'Chromium fake camera', placeholder: 'missing exposure metadata', dark: 'start in the dark' };
+const names = { camera: 'Chromium fake camera', placeholder: 'missing exposure metadata', dark: 'start in the dark', update: 'new app version' };
 const checked = { camera: 'initial values', placeholder: 'calibration blocked', dark: 'retry in the light, covered lens, stop' };
 
 async function calibrationIsBlocked(page) {
@@ -63,6 +67,35 @@ async function darkStart(page) {
   await page.locator('#stopBtn').click();
   assert.equal(await text('#ppfdVal'), '–––');
   await page.waitForFunction(() => getComputedStyle(document.querySelector('#ppfdVal')).opacity === '1');
+}
+
+// A release replaces sw.js. The open page keeps running the old version, so it has
+// to offer a reload - but not on the very first visit.
+async function updateHint(browser) {
+  const state = {};
+  const instance = createServer(state);
+  const url = await listen(instance);
+  const context = await browser.newContext({ viewport: { width: 412, height: 915 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    const hint = page.locator('#updateHint');
+    await page.goto(url);
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    assert.equal(await hint.isVisible(), false, 'hint on the first visit');
+    await page.reload();
+    assert.equal(await hint.isVisible(), false, 'hint without a new version');
+    state.newVersion = true;
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then(registration => registration.update()));
+    await hint.waitFor({ state: 'visible' });
+    await Promise.all([page.waitForEvent('load'), hint.click()]);
+    assert.equal(await hint.isVisible(), false, 'hint after the reload');
+    assert.match((await page.evaluate(() => caches.keys())).join(), /^ppfd-v[\d.]+-test$/);
+    console.log(`PASS: ${names.update} (hint only for a new version, reload)`);
+  } finally {
+    await context.close();
+    await new Promise(resolve => instance.close(resolve));
+  }
 }
 
 async function scenario(browser, url, kind, directory) {
@@ -124,6 +157,12 @@ async function scenario(browser, url, kind, directory) {
       await calibrationIsBlocked(page);
     } else {
       assert.equal(mode, 'Manuell');
+      // Raw camera planes must be readable: the range check depends on it.
+      await page.waitForFunction(() => diagLog.some(entry => entry.typ === 'rohbild'));
+      const raw = await page.evaluate(() => diagLog.find(entry => entry.typ === 'rohbild'));
+      assert.equal(raw.format, 'I420', JSON.stringify(raw));
+      assert.equal(raw.vollbereich, false);
+      assert.ok(raw.yMittel > 0);
       assert.match(await page.locator('#debugExpVal').textContent(), /min=10 max=100/);
       assert.match(await page.locator('#uncertaintyVal').textContent(), /ISO nicht gemeldet/);
       assert.doesNotMatch(await page.locator('#zoneBadge').textContent(), /Platzhalter/);
@@ -152,12 +191,12 @@ async function scenario(browser, url, kind, directory) {
   await fs.rm(output, { recursive: true, force: true });
   await fs.mkdir(output, { recursive: true });
   try {
-    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-    const url = `http://127.0.0.1:${server.address().port}`;
+    const url = await listen(server);
     const tasks = Array.from({ length: repeats }, (_, i) => [
       { name: `run-${i + 1}-camera`, kind: 'camera' },
       { name: `run-${i + 1}-placeholder`, kind: 'placeholder' },
       { name: `run-${i + 1}-dark`, kind: 'dark' },
+      { name: `run-${i + 1}-update`, kind: 'update' },
     ]).flat();
     const results = await runBatch(tasks, async task => {
       // Each scenario gets a fresh process and context, even after a failure.
@@ -165,7 +204,10 @@ async function scenario(browser, url, kind, directory) {
         ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
         args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
       });
-      try { await scenario(browser, url, task.kind, path.join(output, task.name)); }
+      try {
+        if (task.kind === 'update') await updateHint(browser);
+        else await scenario(browser, url, task.kind, path.join(output, task.name));
+      }
       finally { await browser.close(); }
     });
     const failed = results.filter(result => result.status === 'failed').length;
