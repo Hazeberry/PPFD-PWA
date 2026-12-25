@@ -195,9 +195,13 @@ Bei gleichem Licht müsste die App immer dieselbe Zahl zeigen, egal wie lange si
 
 \* aus der Bildhelligkeit berechnet, nicht angezeigt.
 
-Die App kehrt die sRGB-Kurve um, das Kamerabild folgt ihr auf diesen Handys aber offenbar nicht (vermutlich eine eigene Tonkurve). Der Wert wächst dadurch ungefähr mit dem Quadrat statt gleichmäßig. **Überträgt man das auf das Licht, zeigt die App bei halbem Licht nur etwa ein Viertel.** Mit Licht geprüft ist das noch nicht.
+Die App kehrt die sRGB-Kurve um, das Kamerabild folgt ihr auf diesen Handys aber offenbar nicht (vermutlich eine eigene Tonkurve). Der Wert wächst dadurch ungefähr mit dem Quadrat statt gleichmäßig. **Überträgt man das auf das Licht, zeigt die App bei halbem Licht nur etwa ein Viertel.** Ein Abstandstest mit beiden Handys (25.12.2026) hat bestätigt, dass Licht genauso wirkt.
 
 **Was das heißt:** Welche Zahl richtig ist, lässt sich ohne Messgerät nicht sagen. Eine Kalibrierung gilt auf solchen Handys nur bei ähnlicher Helligkeit *und* gleicher Belichtungszeit (Debug-Zeile). Eine Lösung ist geplant (`HANDOFF.md`, Punkt 19).
+
+**Eine Ursache ist gefunden (v3.4.34, `HANDOFF.md`, Punkt 22):** Chrome deutet den Helligkeitsbereich der Kamera auf Handys vor Android 13 falsch und macht dunkle Bilder dadurch noch dunkler. Bis das behoben ist, zeigt die App bei dunklem Bild (Y-Mean unter etwa 110) zu wenig an.
+
+**Bis dahin:** Handy erst in die Messlage bringen, dann starten. Die Belichtung wird nur beim Start gewählt.
 
 **Selbst prüfen, ohne Messgerät:** Im sonst dunklen Raum, Handy fest, mit zwei Lampen starten und den Wert notieren. Ohne Neustart nur Lampe A, dann nur Lampe B anlassen und beide Werte notieren; die Belichtung in der Debug-Zeile muss gleich bleiben. Rechnet die App richtig, ergeben A und B zusammen den ersten Wert. Ist es deutlich weniger, betrifft es dein Handy auch. **Mit nur einer Lampe** geht es gröber über den Abstand: Handy genau unter die Lampe, bei 30 cm (bis zur Mitte der Glühbirne) starten, dann ohne Neustart auf 42 cm gehen. Dort ist es etwa halb so hell; zeigt die App nur rund ein Viertel, betrifft es dein Handy.
 
@@ -209,6 +213,7 @@ Wirken die Werte unplausibel – zum Beispiel sehr niedrig direkt unter der Lamp
 - die Bildhelligkeit während der Belichtungs-Einstellung beim Start und deren Ergebnis (Manuell/Software, Rückfallgrund) – seit v3.4.30 mit der im selben Moment gemeldeten Belichtung und der Zahl neuer Kamerabilder seit dem letzten Stellbefehl, seit v3.4.31 auch für jeden automatischen Neuversuch,
 - einmal pro Sekunde den Zustand: womit die App rechnet, was der Browser als eingestellt nennt, Bildhelligkeit, Rohwert, Anzeige, Messgüte,
 - die **echte Kamera-Bildrate** (wo der Browser `requestVideoFrameCallback` kann) – die Zeile „Effektive FPS“ ist die Bildschirm-Rate. Seit v3.4.30 steht dabei, wie alt das letzte Bild ist; kommt länger als 2 s keines, bleibt die Kamera-Bildrate leer statt auf dem letzten Wert stehen,
+- seit v3.4.34 alle 5 Sekunden das **Rohbild** der Kamera (`rohbild`): Helligkeit vor der Umrechnung durch den Browser und welchen Bereich er annimmt,
 - Neuversuche der Belichtungs-Einstellung, ganz schwarze Bilder, Belichtungs-Stufen bei Übersteuerung und eingeblendete Meldungen.
 
 **„⏺ Rec“** ergänzt das Protokoll um **3 Momentaufnahmen im Abstand von 30 Sekunden** (seit v3.4.30 nach 30, 60 und 90 s – so bleibt Zeit, das Handy in die Messlage zu bringen): alle angezeigten Werte – Zahl, Abzeichen, Unsicherheitszeile, Hardware-Modus, Debug-Zeile, Signal, Messqualität … – plus ein kleines Bild dessen, was die Kamera gerade sieht (160 × 120). Ein echter Screenshot ist einer Web-App auf Android nicht möglich; das Kamerabild zeigt dafür etwas, das ein Screenshot nicht zeigen kann: ob das Bild wirklich so hell oder dunkel war, wie die Werte nahelegen. Der Knopf zählt mit („2/3 · nächste in 23 s“); erneutes Tippen oder Stoppen der Messung bricht ab. Danach mit „Diagnose exportieren“ sichern.

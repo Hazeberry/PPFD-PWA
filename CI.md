@@ -6,7 +6,7 @@ Die Fake-Kamera stammt aus Chromium. Sie läuft ausschließlich im Testbrowser u
 
 ## 1. Node-Tests
 
-Alle Harnesses laufen ohne Browser. `test_properties.js` und `test_model.js` brauchen `fast-check` (`npm install`), die übrigen sechs keine Abhängigkeit (`npm run test:nodeps`). Im Stand von v3.4.33: 8 Suites, 444 Tests.
+Alle Harnesses laufen ohne Browser. `test_properties.js` und `test_model.js` brauchen `fast-check` (`npm install`), die übrigen sechs keine Abhängigkeit (`npm run test:nodeps`). Im Stand von v3.4.34: 8 Suites, 446 Tests.
 
 ## 2. Browserlauf in Chromium
 
@@ -122,7 +122,7 @@ npm run test:browser
 
 Die verbindliche Workflow-Datei ist `.github/workflows/test.yml`. Beide Jobs verwenden Node.js 22, `actions/checkout@v7` und `actions/setup-node@v7`, npm-Caching. Der Node-Job hat zehn Minuten Zeitlimit, der Browser-Job wegen der optionalen Wiederholungen 45 Minuten. Neue Läufe brechen ältere Läufe desselben PRs ab. Manuelle Läufe haben eine eigene Concurrency-Gruppe und brechen PR-Läufe nicht ab.
 
-Der Browser-Test startet einen lokalen HTTP-Server und führt drei Szenarien nacheinander in getrennten Browsern aus. Bei einem Fehler endet er mit einem Fehlercode und speichert Diagnose-Dateien. Browser und Server werden anschließend geschlossen. Die ersten zehn numerischen Anzeigewerte werden erfasst; der erste muss innerhalb von 20 % ihres Medians liegen. Das prüft den Anzeigeanlauf, nicht die Messgenauigkeit.
+Der Browser-Test startet einen lokalen HTTP-Server und führt vier Szenarien nacheinander in getrennten Browsern aus: normaler Start, fehlende Belichtungsangaben, Start im Dunkeln und (seit v3.4.34) Hinweis auf eine neue App-Version. Bei einem Fehler endet er mit einem Fehlercode und speichert Diagnose-Dateien. Browser und Server werden anschließend geschlossen. Die ersten zehn numerischen Anzeigewerte werden erfasst; der erste muss innerhalb von 20 % ihres Medians liegen. Das prüft den Anzeigeanlauf, nicht die Messgenauigkeit.
 
 ## 4. Prüfnachweis und Grenzen
 

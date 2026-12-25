@@ -78,7 +78,7 @@ function makeApp(opts={}){
   const audio=function(){this.state='running';this.currentTime=0;this.destination={};
     this.createOscillator=()=>({frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},start(){},stop(){}});
     this.createGain=()=>({gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}});};
-  const window={AudioContext:audio,addEventListener(){}};
+  const window={AudioContext:audio,addEventListener:(ev,fn)=>{if(ev==='load'&&opts.navigator) fn();}};
   // Kamera: caps/settings wie getCapabilities()/getSettings(); onApply entscheidet,
   // ob und wie ein Stellbefehl wirkt (ein Treiber darf ihn ignorieren).
   const cam=Object.assign({caps:{},settings:{},applied:[],onApply:null},opts.cam||{});
@@ -93,7 +93,7 @@ function makeApp(opts={}){
     app.tracks.push(track);
     return{getVideoTracks:()=>[track],getTracks:()=>[track]};
   };
-  const navigator={userAgent:'Node-Test',mediaDevices:{getUserMedia:async()=>neuerStream()}};
+  const navigator=Object.assign({userAgent:'Node-Test',mediaDevices:{getUserMedia:async()=>neuerStream()}},opts.navigator);
   // requestAnimationFrame als Warteschlange wie im Browser (v3.4.28): Vorher
   // hielt die Attrappe nur EINEN Callback - jeder weitere rAF-Aufruf (etwa die
   // Balken-Animation in measureBlackLevel) verdraengte die Messschleife.
@@ -1385,6 +1385,42 @@ await t('Auswahlfeld und zulaessige Werte stimmen ueberein', async()=>{
   const feld=html.match(/<select id="trainDiffusor"[\s\S]*?<\/select>/)[0];
   const werte=[...feld.matchAll(/<option value="([^"]*)"/g)].map(m=>m[1]).filter(Boolean);
   assert.deepStrictEqual(werte,makeApp().ev('TRAIN_DIFFUSORS'));
+});
+
+console.log('== v3.4.34: Update-Hinweis und Rohbild ==');
+await t('Neue Version: Hinweis nur, wenn schon eine aeltere lief - und beim Zurueckkehren wird nachgesehen', async()=>{
+  for(const vorher of [true,false]){
+    let cb=null,geprueft=0;
+    const serviceWorker={controller:vorher?{}:null,addEventListener:(ev,fn)=>{if(ev==='controllerchange') cb=fn;},
+      register:async()=>({update:async()=>{geprueft++;}})};
+    const app=makeApp({navigator:{serviceWorker}});await app.advance(1);
+    assert.notStrictEqual(app.el('updateHint').style.display,'block','Hinweis ohne neue Version');
+    app.sichtbar(false);assert.strictEqual(geprueft,0);app.sichtbar(true);assert.strictEqual(geprueft,1);
+    cb();
+    assert.strictEqual(app.el('updateHint').style.display==='block',vorher,vorher?'Hinweis fehlt':'Hinweis beim ersten Besuch');
+  }
+});
+await t('Rohbild: Protokoll zeigt Bereich und unmoegliche Tonwerte, alle 5 s, jedes Bild wird freigegeben', async()=>{
+  let offen=0,format='I420';
+  globalThis.VideoFrame=class{ // 8x4, halb Y=5, halb Y=100 - im Bereich 16-235 gaebe es keine 5
+    constructor(){offen++;this.format=format;this.codedWidth=8;this.codedHeight=4;this.visibleRect={width:8,height:4};this.colorSpace={fullRange:false,matrix:'smpte170m'};}
+    allocationSize(){return 60;}
+    async copyTo(b){for(let y=0;y<4;y++) for(let x=0;x<10;x++) b[y*10+x]=x>=8?250:x<4?5:100;return [{offset:0,stride:10}];}
+    close(){offen--;}
+  };
+  try{
+    const app=makeApp({cam:MANUELL()});await app.start();await app.lauf(12);
+    const r=protokoll(app).filter(e=>e.typ==='rohbild');
+    assert.ok(r.length===2||r.length===3,'Eintraege in 12 s: '+r.length);
+    assert.strictEqual(r[0].vollbereich,false);assert.strictEqual(r[0].unter16,0.5);assert.strictEqual(r[0].ueber235,0,'Fuellbytes am Zeilenende mitgezaehlt');
+    assert.strictEqual(r[0].y1,5);assert.strictEqual(r[0].yMittel,52.5);assert.strictEqual(r[0].yAnzeige,128);
+    format=null;await app.lauf(6);
+    assert.strictEqual(protokoll(app).filter(e=>e.typ==='rohbild').pop().format,null,'nicht lesbares Format muss im Protokoll stehen');
+    assert.strictEqual(offen,0,'VideoFrame nicht freigegeben - die Kamera bliebe irgendwann stehen');
+  }finally{delete globalThis.VideoFrame;}
+  const ohne=makeApp({cam:MANUELL()});await ohne.start();await ohne.lauf(12);
+  assert.ok(/kein VideoFrame/.test(protokoll(ohne).find(e=>e.typ==='rohbild').fehler));
+  assert.ok(zahl(ohne.txt('ppfdVal'))>0,'Messung ohne VideoFrame gestoert');
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');
