@@ -1446,6 +1446,15 @@ await t('Kamera nimmt Befehle an, fuehrt sie aber nicht aus: Regelung gibt auf, 
   nahe(zahl(app.txt('ppfdVal')),150,0.05,'Zeit des letzten ausgefuehrten Befehls:');
   assert.ok(/nicht nachregeln/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
 });
+await t('Licht aendert sich mitten im Nachregeln (Handy wird gerade hingelegt): zaehlt nicht als taube Kamera, Wert stimmt', async()=>{
+  const ref=androidKamera({kurve:KURVEN.A17,verzug:12});ref.licht(1);await ref.start();await ref.lauf(14);
+  for(const [von,d] of [[5,0.1],[5,0.5],[0.6,0.9],[0.6,1.3],[1.5,2]]){
+    const app=androidKamera({kurve:KURVEN.A17,verzug:12});app.licht(von);await app.start();await app.lauf(d);app.licht(1);await app.lauf(16);
+    const wo='Licht '+von+' nach '+d+' s: ';
+    assert.strictEqual(app.ev('regelung.fehler'),0,wo+JSON.stringify(regeln(app).map(e=>e.ergebnis)));
+    nahe(app.raw(),ref.raw(),0.12,wo);
+  }
+});
 await t('Waehrend des Nachregelns: nichts speicherbar, kein falscher Wert in der Anzeige', async()=>{
   const app=androidKamera({kurve:KURVEN.A17,verzug:10});app.licht(1);await app.start();await app.lauf(14);
   const eins=zahl(app.txt('ppfdVal'));app.licht(0.4);

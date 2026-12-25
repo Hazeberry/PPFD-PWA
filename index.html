@@ -3224,9 +3224,11 @@ async function regleBelichtung(lauf){
     spur.push({belichtung:Math.round(t*100)/100,kanal:Math.round(m.kanal*10)/10,lin:Math.round(m.lin*1e5)/1e5,clip:Math.round(m.clip*1000)/1000});
     if(m.lin>=SIGNAL_CRIT_LIN&&m.clip<0.05&&m.kanal<=TUNE_Y_MAX) punkte.push({t,lin:m.lin});
   };
-  // Ein Schritt. false, wenn das Bild trotz Nachwartens nicht wie erwartet reagiert; dann
-  // steht die Belichtung wieder wie vorher. Aus ganz dunklen oder uebersteuerten Bildern
-  // laesst sich das nicht beurteilen.
+  // Ein Schritt. Reagiert das Bild trotz Nachwartens nicht wie erwartet, geht es zurueck auf
+  // die vorige Zeit und noch einmal nachsehen: Ist das Bild dort wie vorher, hat die Kamera
+  // den Befehl nicht ausgefuehrt (null). Ist es anders, hat sich das Licht geaendert (Handy
+  // gerade hingelegt) - dann gelten die alten Messpunkte nicht mehr, und es geht von dort
+  // weiter. Aus ganz dunklen oder uebersteuerten Bildern laesst sich das nicht beurteilen.
   const schritt=async(ziel,vorher)=>{
     const alt=t,erwartet=Math.log(ziel/t);
     t=await stelle(ziel);
@@ -3235,7 +3237,10 @@ async function regleBelichtung(lauf){
     for(let k=0;k<2&&!reagiert();k++){await waitForFrames(track,300);m=await messeSignal();abbruch();}
     if(reagiert()){merke(m);return m;}
     t=await stelle(alt);
-    return null;
+    m=await messeSignal();abbruch();
+    if(Math.abs(Math.log(Math.max(m.lin,1e-9)/vorher.lin))<0.2) return null;
+    punkte.length=0;merke(m);
+    return m;
   };
   let grund='eingestellt';
   await pruefeBereich(track,t,stelle);
@@ -3257,10 +3262,12 @@ async function regleBelichtung(lauf){
     const g=regelGrenzen(),hier=t,neu=t*0.6>=g.min?t*0.6:Math.min(g.max,t/0.6);
     if(Math.abs(Math.log(neu/t))>=0.15){
       const n=await schritt(neu,m);
-      if(n) t=await stelle(hier); else ok=false;
+      if(!n) ok=false;
+      else if(t!==hier) t=await stelle(hier);
     }
   }
-  if(!ok){grund='keine Reaktion';regelung.fehler++;if(regelung.fehler>=2) regelung.aus=true;}
+  if(ok) regelung.fehler=0;
+  else{grund='keine Reaktion';regelung.fehler++;if(regelung.fehler>=2) regelung.aus=true;}
   regelung.kurve=kennlinie(punkte)||regelung.kurve;
   diag('regelung',{ergebnis:grund,von:Math.round(von*100)/100,nach:Math.round(t*100)/100,schritte:spur,
     kennlinie:regelung.kurve?regelung.kurve.map(q=>[Math.round(Math.exp(q.h)*100)/100,Math.round(Math.exp(q.x)*1e5)/1e5]):null,bereich:regelung.bereich,aus:regelung.aus});

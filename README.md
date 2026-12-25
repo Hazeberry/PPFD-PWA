@@ -254,7 +254,7 @@ Punkte ohne `sessionId` (vor v3.4.8 erfasst) zählen bei der Unsicherheit mit, i
 | `index.html` | **Die komplette App** — bewusst single-file, kein Build-Step |
 | `manifest.json`, `sw.js`, `icon-*.png`, `apple-touch-icon.png` | PWA-Infrastruktur |
 | `tests/test_pipeline.js` | Node-Regressions-Harness, **206 Tests** gegen den extrahierten Pure-Pipeline-Block |
-| `tests/test_messablauf.js` | Ablauf-Harness, **95 Tests**: das echte Skript gegen simulierte Kamera, Frames und virtuelle Uhr — Kamerastart, Belichtungs-Tuning, Neuversuch, Einschwingen, Messschleife, Kalibrierung und Trainingspunkt als ganzer Ablauf |
+| `tests/test_messablauf.js` | Ablauf-Harness, **96 Tests**: das echte Skript gegen simulierte Kamera, Frames und virtuelle Uhr — Kamerastart, Belichtungs-Tuning, Neuversuch, Einschwingen, Messschleife, Kalibrierung und Trainingspunkt als ganzer Ablauf |
 | `tests/test_calib_storage.js` | Integrations-Harness, **43 Tests** für Kalibrier-Storage, Canvas-/Flicker-/Gate-Verdrahtung, Zustands-Reset, Schleifen-Robustheit und die Sperre von Kalibrierung und Trainingspunkten während des Einschwingens |
 | `tests/test_exposure_budget.js` | **26 Tests** für das Zeitbudget von `tuneExposure`, die Belichtungs-Stufe bei Übersteuerung und den Neustart-Hinweis danach (simulierte Uhr) |
 | `tests/test_sw_fallback.js` | **12 Tests** für den Service-Worker (Offline-Fallback, Cache-Regeln, Aufräumen nur eigener Caches) |
