@@ -1652,7 +1652,7 @@ t('Verdrahtung: gesetzt wird erst, wenn das Median-Fenster nur akzeptierte Frame
   assert.ok(/ppfdMedian\.reset\(\);acceptedStreak=0;/.test(html), 'Zaehler wird nicht mit dem Median zurueckgesetzt');
 });
 t('Verdrahtung: vor dem ersten gueltigen Wert keine Zahl (gehaltene 0.0 ohne Messung)', () => {
-  assert.ok(/const hasValue=kalman\.seeded;/.test(html));
+  assert.ok(/const hasValue=kalman\.seeded&&!unsicher;/.test(html));
   assert.ok(/isClipping\?'———':\(\(!hasValue\|\|expStat\.placeholder\)\?'–––':/.test(html), 'Anzeige zeigt vor dem ersten Messwert oder beim Platzhalter eine Zahl');
 });
 

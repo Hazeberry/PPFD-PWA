@@ -57,6 +57,8 @@ Beobachtet in lokalen Läufen (Chromium mit Playwright 1.63.0):
 
 Daraus folgt: Die App startet im Hardware-Modus **Manuell** und zeigt „· ISO nicht gemeldet“ (nur Hinweis, kein Platzhalter). Start bis zum ersten Messwert dauerte lokal rund 7 s (Belichtungs-Tuning plus 300 Frames Einschwingen). Entsprechend großzügig warten, z. B. 40 s Zeitlimit.
 
+Ab v3.5.1 simulieren die beiden Messszenarien im Canvas die Streuung des Diffusors und die Helligkeitsreaktion auf die gemeldete Belichtungszeit. Das animierte Chromium-Testbild enthält sonst ständig gesättigte Stellen und reagiert nicht auf die Belichtungsbefehle. Videostream, Kamera-API, Bildzähler und YUV-Ebenen kommen weiterhin von Chromium. Der Platzhaltertest verwendet das unveränderte Testbild. Die Tests in `tests/test_messablauf.js` prüfen getrennt, wie die App mit ignorierten, verspäteten und ausbleibenden Befehlen umgeht.
+
 ### Platzhalter-Zustand (Gerät ohne feste Belichtung)
 
 Den Fall „Kamera lässt keine feste Belichtung zu“ erzeugt man, indem man vor dem Laden der Seite die Kamera-Schnittstelle kürzt:
