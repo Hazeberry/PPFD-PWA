@@ -1529,6 +1529,34 @@ await t('R1: ignorierte Befehle bei Dunkelheit und Saettigung sperren Messwert u
   }
 });
 
+await t('R1: Lichtwechsel beim Aufdecken ersetzt keine Gegenprobe',async()=>{
+  let ignorieren=false;
+  const app=await laufendeKamera(70,{taub:()=>ignorieren});
+  stimmt(app,70,'vorher');
+  assert.ok(app.ev('regelung.kurve'));
+  ignorieren=true;app.licht(0);await app.lauf(10);
+  app.licht(150);await app.lauf(0.5);
+  app.licht(70);await app.lauf(10);
+  keineUebernahme(app);
+  assert.strictEqual(app.tracks[0].readyState,'ended');
+});
+
+await t('R1: Clip-Stufe wirksam, aber Treiber meldet noch die alte Belichtungszeit',async()=>{
+  let ignorieren=false;
+  const app=await laufendeKamera(70,{taub:()=>ignorieren});
+  stimmt(app,70,'vorher');
+  ignorieren=true;app.licht(20);await app.lauf(12);
+  assert.strictEqual(app.ev('regelung.aus'),true);
+  ignorieren=false;
+  const track=app.tracks[0],lesen=track.getSettings;
+  const vorher=lesen().exposureTime;
+  track.getSettings=()=>({...lesen(),exposureTime:vorher});
+  app.licht(500);await app.lauf(8);
+  nahe(app.belichtung(),vorher*1e-4/4,0.01,'Clip-Stufe am Sensor');
+  assert.ok(protokoll(app).some(e=>e.typ==='clipStufe'&&e.reason==='no-effect'));
+  keineUebernahme(app);
+});
+
 await t('R2: ein verspaeteter Befehl darf keine weitere Messung mit alter Zeit erzeugen',async()=>{
   const app=await laufendeKamera(50);
   stimmt(app,50,'vorher');
@@ -1589,6 +1617,34 @@ await t('R4: tatsaechliche Kameraseite bestimmt Kalibrierung, Schwarzwert und Tr
   back.kalibrieren(70);
   assert.strictEqual(JSON.parse(store.ppfd_calib2_v1_environment_AUTO).p1.ref,70);
   assert.strictEqual(JSON.parse(store[key]).p1.ref,140);
+});
+
+await t('R4: verspaetetes Rohbild der Frontkamera aendert den Bereich der Rueckkamera nicht',async()=>{
+  const app=makeApp({cam:MANUELL()});
+  let alt=true,beendet=false;
+  globalThis.VideoFrame=class{
+    constructor(){this.format='I420';this.colorSpace={fullRange:false};this.codedWidth=8;this.codedHeight=4;}
+    allocationSize(){return 48;}
+    async copyTo(buf){
+      if(alt){
+        await new Promise(r=>app.ev('setTimeout')(r,800));
+        buf.fill(2);beendet=true;
+      }else buf.fill(100);
+      return [{offset:0,stride:8}];
+    }
+    close(){}
+  };
+  try{
+    await app.start();await app.frames(2);
+    assert.ok(app.ev('regelung.lauf'));
+    app.ev('stopCamera()');alt=false;
+    app.cam.settings.facingMode='environment';
+    await app.start();await app.lauf(12);
+    assert.ok(beendet);
+    assert.strictEqual(app.ev('cameraFacing'),'environment');
+    assert.strictEqual(app.ev('gespeicherterBereich()'),null);
+    assert.strictEqual(app.ev('regelung.bereich'),'unbekannt');
+  }finally{delete globalThis.VideoFrame;}
 });
 
 await t('R5: Speicherfehler beim Kalibrieren aendert weder Speicher noch aktive Kalibrierung',async()=>{

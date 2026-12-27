@@ -3204,8 +3204,9 @@ function regelungFaellig(lin,clip){
   }
   const g=regelGrenzen();
   if(!g) return false;
-  if(regelung.erst||(regelung.unbestaetigt&&signalPruefbar(lin,clip))) return true;
   const v=lin/REG_ZIEL_LIN,t=hs.exposureTime/EXP_UNIT;
+  // Nach dem Aufdecken sofort nachregeln, auch wenn das erste Bild noch clippt.
+  if(regelung.erst||(regelung.unbestaetigt&&lin>=SIGNAL_CRIT_LIN&&(clip<=0.05||t>g.min*1.05))) return true;
   if((v>=REG_UNTEN&&v<=REG_OBEN)||Math.abs(Math.log(naechsteBelichtung(t,lin,regelung.kurve,g.min,g.max)/t))<0.15){regelung.seit=null;return false;}
   regelung.seit??=now;
   return now-regelung.seit>=REG_WARTEN_MS;
@@ -3280,7 +3281,9 @@ async function regleBelichtung(lauf){
     }
     const reagiert=()=>t!==alt&&Math.log(Math.max(m.lin,1e-9)/vorher.lin)/erwartet>=0.3;
     for(let k=0;k<2&&!reagiert();k++){await waitForFrames(track,300);m=await messeSignal();abbruch();}
-    if(reagiert()){regelung.unbestaetigt=false;merke(m);return m;}
+    // Nach einem blinden Schritt kann auch ein Lichtwechsel wie die
+    // erwartete Reaktion aussehen. Erst die Gegenprobe hebt die Sperre auf.
+    if(reagiert()){merke(m);return m;}
     t=await stelle(alt);
     m=await messeSignal();abbruch();
     if(Math.abs(Math.log(Math.max(m.lin,1e-9)/vorher.lin))<0.2) return null;
@@ -3289,7 +3292,7 @@ async function regleBelichtung(lauf){
     return m;
   };
   let grund='eingestellt';
-  await pruefeBereich(track,t,stelle);
+  await pruefeBereich(track,t,stelle,abbruch);
   abbruch();
   let m=await messeSignal();abbruch();merke(m);
   let ok=true;
@@ -3317,7 +3320,9 @@ async function regleBelichtung(lauf){
         for(let versuch=0;versuch<2;versuch++){
           t=await stelle(hier);
           const zurueck=await messeSignal();abbruch();
-          if((zurueck.lin-n.lin)*richtung>=Math.abs(m.lin-n.lin)*0.3){
+          if(Math.abs(t-hier)<=hier*0.01&&(zurueck.lin-n.lin)*richtung>=Math.abs(m.lin-n.lin)*0.3){
+            // Beim Aufdecken den alten Dunkelwert nicht in die Anzeige mitteln.
+            if(regelung.unbestaetigt){kalman.reset();acceptedStreak=0;}
             regelung.unbestaetigt=false;
             break;
           }
@@ -3366,22 +3371,25 @@ function starteRegelung(){
 function bereichAnnahme(roh){
   return roh.vollbereich===null&&Number.isFinite(roh.y50)&&/Chrome\//.test(navigator.userAgent)?{...roh,vollbereich:false,angabe:'keine'}:roh;
 }
-async function pruefeBereich(track,t,stelle){
+async function pruefeBereich(track,t,stelle,abbruch=()=>{}){
   if(regelung.bereich) return;
   const lies=()=>{let timer=null;return Promise.race([leseRohbild().then(bereichAnnahme),new Promise(r=>{timer=setTimeout(()=>r({fehler:'keine Antwort'}),2000);})]).finally(()=>clearTimeout(timer));};
-  let roh=await lies(),urteil=bereichUrteil(roh,false),quelle='Bild';
+  // copyTo kann noch fertig werden, wenn bereits die andere Kamera laeuft.
+  let roh=await lies();abbruch();
+  let urteil=bereichUrteil(roh,false),quelle='Bild';
   if(urteil==='unbekannt'&&roh.vollbereich===false&&Number.isFinite(roh.y50)){
     const alt=gespeicherterBereich(),g=regelGrenzen();
     if(alt==='voll'||alt==='begrenzt'){urteil=alt;quelle='gespeichert';}
     else if(g&&g.min<=t/100&&(await messeSignal()).kanal<=200){
       quelle='Dunkeltest';
       await stelle(g.min);
-      roh=await lies();
-      if(!(roh.y50<=30)){await waitForFrames(track,300);roh=await lies();}
+      roh=await lies();abbruch();
+      if(!(roh.y50<=30)){await waitForFrames(track,300);abbruch();roh=await lies();abbruch();}
       urteil=bereichUrteil(roh,g.min<=t/400);
       await stelle(t);
     }
   }
+  abbruch();
   if(quelle!=='gespeichert'&&(urteil==='voll'||urteil==='begrenzt')){try{localStorage.setItem(BEREICH_KEY+'_'+cameraFacing,JSON.stringify({ua:navigator.userAgent,urteil}));}catch(e){}}
   regelung.bereich=urteil;
   gammaLUT=buildLinearLUT(urteil==='voll');
@@ -3405,9 +3413,9 @@ async function stepDownExposureManual(){
   if(!isMeasuring||activeStream!==stream||!hardwareSettings?.constraintsApplied) return {ok:false,reason:'aborted'};
   let live;
   try{live=track.getSettings().exposureTime;}catch(e){live=undefined;}
-  // Mindestens die halbe Strecke muss zurueckgelegt sein, sonst hat der
-  // Treiber die Anforderung praktisch ignoriert.
-  if(!Number.isFinite(live)||live>(cur+target)/2) return {ok:false,reason:'no-effect'};
+  // Der Treiber kann einen alten Wert melden, obwohl der Sensor umgestellt
+  // hat. Dann ist auch die bisherige Zeit nicht mehr sicher verwendbar.
+  if(!Number.isFinite(live)||live<=0||live>(cur+target)/2) return {ok:false,reason:'no-effect'};
   const liveSec=live*EXP_UNIT;
   hardwareSettings.exposureTime=liveSec;
   // temporalStats haelt yMean_lin, das NICHT belichtungsnormiert ist - ein
@@ -3594,7 +3602,7 @@ function processLoop(timestamp){
           if(activeStream!==stream) return; // Flag gehoert inzwischen einer neuen Sitzung
           clipStepInProgress=false;
           diag('clipStufe',res); // v3.4.29
-          if(res.reason==='error'){stopUnconfirmedExposure();return;}
+          if(res.reason==='error'||res.reason==='no-effect'){stopUnconfirmedExposure();return;}
           if(res.ok){
             regelung.unbestaetigt=true;
             regelung.aus=false;
