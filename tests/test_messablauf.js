@@ -606,7 +606,7 @@ await t('REGRESSION: Kalibrierpunkte einzeln loeschbar - Punkt 1 loeschen laesst
   nahe(d.p1.raw,raw2,0.005,'verbliebener Punkt');
   assert.strictEqual(app.ev('calibPoints'),1);
   assert.strictEqual(app.ev('calibOffset'),0,'ein Punkt muss offsetfrei sein');
-  await app.frames(60);
+  await app.frames(240); // v3.5.2: nach 3 s ruhigem Bild stellt die App einmal genau ein, solange haelt die Anzeige
   nahe(zahl(app.txt('ppfdVal')),500,0.02,'Anzeige nach dem Loeschen:');
   app.ev('deleteCalibPoint(1)');
   assert.deepStrictEqual(app.kalibKeys(),[],'letzter Punkt geloescht, Eintrag bleibt');
@@ -912,7 +912,7 @@ await t('Schwarzes Bild: genau ein Hinweis je Dunkelphase, kein Neustart-Rat weg
   app.licht(0);await app.frames(89);assert.strictEqual(hinweise(),0,'zu frueh');
   await app.lauf(20);assert.strictEqual(hinweise(),1);
   assert.ok(!app.toasts.some(x=>/Signal schwach/.test(x)),'raet zum Neustart, obwohl die Linse abgedeckt ist');
-  app.licht(300);await app.lauf(3);app.licht(0);await app.lauf(5);
+  app.licht(300);await app.lauf(3);app.licht(0);await app.lauf(8); // v3.5.2: 8 statt 5 s, das Nachregeln zaehlt nicht als Dunkelphase
   assert.strictEqual(hinweise(),2,'zweite Dunkelphase');
 });
 
@@ -1714,6 +1714,109 @@ await t('R6: keine Bereichskorrektur aus einzelnen Bytes von 10-/12-Bit-Pixeln',
       assert.strictEqual(offen,0);
     }
   }finally{delete globalThis.VideoFrame;}
+});
+
+console.log('== v3.5.2: bewegtes Handy, farbiges und flimmerndes Licht ==');
+// Abstand in cm -> Licht, bezogen auf 25 cm (KURVEN: licht 1 = Birne 1 bei 25 cm)
+const beiCm=cm=>(25/cm)**2;
+const handy=async(g,licht,s=13,opts={})=>{
+  const app=androidKamera({kurve:KURVEN[g],verzug:12,...opts});app.licht(licht);await app.start();await app.lauf(s);return app;
+};
+const live=(app,wo)=>{
+  assert.strictEqual(app.tracks.at(-1).readyState,'live',wo+app.toasts.join(' | '));
+  assert.ok(Number.isFinite(zahl(app.txt('ppfdVal')))&&app.el('ppfdVal').style.opacity!=='0.4',wo+app.txt('ppfdVal')+' '+app.txt('zoneBadge'));
+};
+await t('REGRESSION v3.5.0: Handy kurz naeher an die Lampe und zurueck - danach wieder derselbe Wert, keine Sperre', async()=>{
+  for(const g of ['A17','A20s']){
+    const soll={};for(const cm of [25,40]) soll[cm]=(await handy(g,beiCm(cm))).raw();
+    for(const [von,nah,nach] of [[25,11,25],[25,11,40],[25,5,25],[40,15,40]]) for(const s of [3,4]){
+      const wo=`${g} ${von} -> ${nah} cm (${s} s) -> ${nach} cm: `;
+      const app=await handy(g,beiCm(von));app.licht(beiCm(nah));await app.lauf(s);app.licht(beiCm(nach));await app.lauf(15);
+      live(app,wo);nahe(app.raw(),soll[nach],0.08,wo);
+      assert.ok(!/Bild dunkel/.test(app.txt('uncertaintyVal')),wo+app.txt('uncertaintyVal'));
+    }
+  }
+});
+await t('REGRESSION v3.5.0: Kalibrieren nach kurzem Annaehern verfaelscht die Skala nicht', async()=>{
+  for(const g of ['A17','A20s']){
+    const store={};const app=await handy(g,5.2,13,{store});app.licht(60);await app.lauf(3);app.licht(5.2);await app.lauf(20);
+    app.kalibrieren(100);assert.strictEqual(app.kalibKeys().length,1,g+app.toasts.join(' | '));
+    const neu=await handy(g,5.2,14,{store:app.store});
+    nahe(zahl(neu.txt('ppfdVal')),100,0.06,g+' nach Neustart:');
+  }
+});
+await t('REGRESSION v3.5.1: langsam bewegte Hand stoppt die Messung nicht; Hinweis nennt das schwankende Licht, danach stimmt der Wert', async()=>{
+  let hinweis=0;
+  for(const [g,m,mitte] of [['A17',0.6,8],['A17',1.2,1],['A20s',1.2,1],['A20s',1.2,8]]){
+    const wo=`${g} Licht ${mitte} Schwankung ${m}: `,soll=(await handy(g,mitte)).raw(),app=await handy(g,mitte,0);
+    for(let i=1;i<=160;i++){
+      app.licht(mitte*Math.exp(m*Math.sin(2*Math.PI*i*0.25/12)));await app.lauf(0.25);
+      if(/Licht schwankt/.test(app.txt('zoneBadge'))){hinweis++;assert.strictEqual(app.txt('ppfdVal'),'–––',wo);}
+    }
+    assert.strictEqual(app.tracks[0].readyState,'live',wo+app.toasts.join(' | '));
+    app.licht(mitte);await app.lauf(15);live(app,wo);nahe(app.raw(),soll,0.08,wo);
+  }
+  assert.ok(hinweis>0,'Hinweis "Licht schwankt" kam nie');
+});
+await t('REGRESSION v3.5.1: Licht aendert sich beim Einregeln - bei ruhigem Handy haengt der Wert danach nicht an der Kennlinie', async()=>{
+  for(const g of ['A17','A20s']){
+    const soll=(await handy(g,1.6)).raw();
+    for(const d of [0.4,0.8,1.2,1.6]){
+      const app=await handy(g,1,13);app.licht(6);await app.lauf(1+d);app.licht(1.6);await app.lauf(15);
+      live(app,g+' '+d);nahe(app.raw(),soll,0.05,g+' nach '+d+' s: ');
+    }
+    // Kennlinie absichtlich falsch: Bei ruhigem Licht neben dem Ziel stellt die App neu ein
+    const app=await handy(g,1,13);app.ev('regelung.kurve=[{h:0,x:-3},{h:1,x:-2.4}]');app.licht(1.25);await app.lauf(12);
+    nahe(app.raw(),(await handy(g,1.25)).raw(),0.05,g+' falsche Kennlinie: ');
+  }
+});
+await t('Falsche Kennlinie (Handy war in Bewegung): Belichtung pendelt nicht zwischen zu hell und zu dunkel', async()=>{
+  for(const g of ['A17','A20s']){
+    const soll=(await handy(g,1)).raw(),app=await handy(g,2.4);
+    app.ev('regelung.kurve=[{h:Math.log(92),x:Math.log(0.056)},{h:Math.log(213),x:Math.log(0.102)}]');
+    app.licht(1);await app.lauf(9);live(app,g);nahe(app.raw(),soll,0.05,g+': ');
+    const n=app.befehle.length;await app.lauf(20);assert.ok(app.befehle.length-n<=1,g+' pendelt: '+(app.befehle.length-n));
+  }
+});
+await t('Ruhiges Licht: nach dem Einstellen keine weiteren Stellbefehle, auch an der Hoechstzeit', async()=>{
+  for(const g of ['A17','A20s']) for(const licht of [0.15,1,5.2]){
+    const app=await handy(g,licht,16);const n=app.befehle.length;await app.lauf(30);
+    assert.ok(app.befehle.length-n<=1,g+' Licht '+licht+': '+(app.befehle.length-n)+' Befehle in 30 s');
+  }
+});
+await t('Helle Stellen im Bild und Handy weiter weg: Obergrenze faellt, kein Pendeln', async()=>{
+  const soll=await (async()=>{const a=androidKamera({verzug:4,fleck:true});a.licht(15);await a.start();await a.lauf(14);return a.raw();})();
+  const app=androidKamera({verzug:4,fleck:true});app.licht(50);await app.start();await app.lauf(14);
+  app.licht(15);await app.lauf(15);nahe(app.raw(),soll,0.1,'nach dem Entfernen:');
+  const n=app.befehle.length;await app.lauf(30);assert.ok(app.befehle.length-n<=3,'pendelt: '+(app.befehle.length-n));
+});
+await t('Grosser Lichtsprung: Wert nach hoechstens 8,5 s; aufgebrauchte Schritte heissen nicht "eingestellt"', async()=>{
+  for(const g of ['A17','A20s']) for(const [von,nach] of [[1,30],[30,1],[0,30]]){
+    const soll=(await handy(g,nach)).raw(),app=await handy(g,1);app.licht(von);await app.lauf(12);app.licht(nach);await app.lauf(8.5);
+    const wo=`${g} ${von} -> ${nach}: `;live(app,wo);nahe(app.raw(),soll,0.12,wo);
+    for(const e of app.ev('diagLog').filter(e=>e.typ==='regelung'&&e.ergebnis==='eingestellt')){
+      const l=e.schritte.at(-1);assert.ok(l.clip<=0.15,wo+'"eingestellt" bei '+l.clip*100+' % Uebersteuerung');
+    }
+  }
+});
+await t('REGRESSION v3.4.31: Start im Dunkeln, dann stark farbiges Licht - Neuversuch kommt trotz hellem Kanal', async()=>{
+  const app=androidKamera({farbe:[2.8,0.9,0.05]});app.licht(0);await app.start();await app.lauf(5);
+  assert.strictEqual(app.ev('hardwareSettings.constraintsApplied'),false,'Testaufbau');
+  app.licht(60);await app.lauf(2);
+  const start=app.ev('exposureRetry.n');await app.lauf(20);
+  assert.ok(app.ev('hardwareSettings.constraintsApplied'),'kein Manuell-Modus, Versuche '+start+' '+app.txt('ppfdVal')+' '+app.txt('zoneBadge'));
+  assert.ok(/\d/.test(app.txt('ppfdVal')),app.txt('ppfdVal')+' '+app.txt('zoneBadge'));
+});
+await t('Flimmernde Lampe ohne Messwert: Abzeichen nennt das Flimmern statt der Ausleuchtung', async()=>{
+  const app=makeApp({cam:MANUELL()});await app.start();await app.frames(EINSCHWINGEN+90);
+  assert.ok(!/flimmert/.test(app.txt('zoneBadge')));
+  app.setFrame((x,y)=>{const v=Math.floor(y/70)%2?30:200;return [v,v,v];});await app.frames(90);
+  assert.strictEqual(app.ev('lastFlickerResult.isFlickering'),true,'Testaufbau');
+  assert.strictEqual(app.txt('zoneBadge'),'Gehalten: Lampe flimmert');
+  assert.ok(/gehalten: Lampe flimmert/.test(app.txt('uncertaintyVal'))&&!/Ausleuchtung/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
+  const neu=makeApp({cam:MANUELL()});neu.setFrame((x,y)=>{const v=Math.floor(y/70)%2?30:200;return [v,v,v];});await neu.start();await neu.frames(EINSCHWINGEN+90);
+  assert.strictEqual(neu.txt('ppfdVal'),'–––');
+  assert.strictEqual(neu.txt('zoneBadge'),'Lampe flimmert – kein Messwert');
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');

@@ -1,6 +1,6 @@
 # Handoff: offene Punkte
 
-Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.4.34**. CI läuft seit PR #27/#28 (`CI.md`).
+Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.5.2**. CI läuft seit PR #27/#28 (`CI.md`).
 
 Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und seit v3.4.28 auch, was davon inzwischen erledigt oder entschieden ist. Was behoben ist, steht in den PR-Beschreibungen und im README. Zeilennummern beziehen sich auf `index.html` zum Zeitpunkt des Schreibens und verschieben sich mit jeder Änderung – im Zweifel nach dem Funktionsnamen suchen.
 
@@ -26,7 +26,7 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 | 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29–31), erste Aufzeichnungen von A17 und A20s ausgewertet |
 | 17 | Wert bei „Signal: Zu dunkel“ sieht aus wie eine Messung | Anzeige | **offen** – Umsetzung |
 | 18 | Software-Gain-Regler ohne Nutzen | Produktentscheidung | **offen** |
-| 19 | Wert hängt von der Belichtungszeit ab (A17, A20s) | Messfehler (groß) | **umgesetzt** (v3.5.0) – Prüfung an A17 und A20s ist der **wichtigste nächste Schritt** |
+| 19 | Wert hängt von der Belichtungszeit ab (A17, A20s) | Messfehler (groß) | **umgesetzt** (v3.5.0, bewegtes Handy v3.5.2) – Prüfung an A17 und A20s ist der **wichtigste nächste Schritt** |
 | 20 | Flacker-Warnung ohne Flackern (A20s, A17) | Fehlalarm | **erledigt** (v3.4.32) – Test an wirklich flackernder Lampe offen |
 | 21 | Stehendes Bild, Farblicht, „Unbekannt“, Platzhalter-Zahl, CSV-Angaben | Review | **erledigt** (v3.4.33) – am Gerät noch nicht geprüft |
 | 22 | Helligkeitsbereich der Kamera vom Browser falsch gedeutet (A20s, evtl. A17) | Messfehler (groß) | **umgesetzt** (v3.5.0) – Beweis am Gerät offen |
@@ -56,6 +56,8 @@ Nebenbei in v3.4.28 behoben: Die Feldbeschriftungen setzten „µmol“ per CSS 
 **Folge:** Die absolute Skala hängt vollständig an der Nutzer-Kalibrierung. Die angezeigte Unsicherheit (k = 2) beruht auf gesetzten Teilbeiträgen; eine Trefferquote von ~95 % ist nicht belegt. Das README sagt das inzwischen auch so.
 
 **Weg:** Referenzmessungen gegen ein PAR-Meter über mehrere Helligkeiten und Lichtquellen sammeln (Trainingsdaten → CSV) und mit `node tools/auswertung.js export.csv` auswerten. Die Auswertung zählt die Abdeckung der Unsicherheit und vergleicht Korrekturmodelle mit GroupKFold nach Sitzung. **Belastbar ab ~10 Sitzungen**; eine Sitzung = Kamera stoppen, Diffusor neu anlegen, neu starten, 3–5 Punkte bei unterschiedlicher Helligkeit.
+
+**Zur Höhe der Werte (Dezember 2026, Prüfung durch ein zweites KI-Modell, hier nachgerechnet):** Die Konstante 1284 ist nicht hergeleitet. Aus Belichtungsgleichung und ISO-Definition folgt, dass sie passt, wenn das Papier vor der Linse etwa 28 % des Lichts durchlässt. Für 80-g/m²-Papier sind 13–21 % plausibel (Annahme, nicht gemessen); dann zeigte die App bis etwa **2-mal zu wenig** an. Wirkliche Blende und Empfindlichkeit der Kameras sind unbekannt. Kein Beweis und kein Grund, die Konstante ohne Referenzmessung zu ändern.
 
 **Nicht tun:** Konstanten „verbessern“, ohne solche Daten. Jede Änderung verschiebt die Rohwert-Basis und entwertet bestehende Kalibrierungen (siehe Punkt 3 zur Kennzeichnung).
 
@@ -285,18 +287,34 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 
 ## 19. Wert hängt von der Belichtungszeit ab (A17, A20s)
 
-**Ergänzt (v3.5.1, PR #38):** Reagiert das Bild nicht nachweisbar auf einen Stellbefehl (`regelung.unbestaetigt`), bleiben Anzeige, Kalibrierung und Trainingspunkte gesperrt; nach zwei Läufen ohne Beleg (`regelung.ohneBeleg`) stoppt die Messung. Der Schwarzwert bleibt möglich. **Offen:** Ändert sich das Licht genau während des ersten Einstellens, kann die Kennlinie noch fehlen. Bis zum nächsten Nachregeln weicht der Wert dann bei 25–30 % Lichtänderung in der Simulation um bis zu 20 % ab (A17-Kurve).
+**Ergänzt (v3.5.2), Review mit bewegtem Handy.** Alles aus der Simulation mit den Kurven beider Handys, am Gerät nicht beobachtet. Zugehörige Tests: letzter Abschnitt in `tests/test_messablauf.js`.
+
+- **Hängende Obergrenze (`regelung.deckel`, seit v3.5.0):** Der Vergleichswert kam aus dem ersten Bild *nach* dem Nachregeln. War das Handy da schon wieder von der Lampe weg, fiel die Grenze nie. Von 48 Bewegungen (näher und zurück) waren 21 danach falsch und 7 gesperrt, jetzt sind alle richtig. Die Grenze fällt, wenn das Ziel ohne Übersteuerung erreicht ist oder das Bild zu dunkel für das alte Licht ist (`pruefeDeckel`).
+- **Stopp bei langsam bewegter Hand (seit v3.5.1):** Gestoppt wird nur noch, wenn das Bild trotz anderer Zeit zweimal gleich blieb. Sonst bleibt der Wert gesperrt, die App zeigt „Licht schwankt“ und versucht es weiter (`regelung.schwankt`).
+- **Falsche Kennlinie nach Bewegung:** Liegt das Bild `REG_RUHIG_MS` ruhig neben dem Ziel, wird einmal fein nachgestellt; der Endwert hängt dann kaum noch an der Kennlinie. Liegt das Ziel zwischen zwei probierten Zeiten, geht die Regelung nicht mehr darüber hinaus (`dunkler`, `heller`); vorher konnte sie mit einer falschen Kennlinie endlos pendeln. Eine frühere Kennlinie, die nachweislich nicht passt, wird verworfen.
+- **Weiteres:** Bei ausgebranntem Bild mindestens Faktor 4 je Schritt. Der Neuversuch nach einem Start im Dunkeln hat keine obere Helligkeitsgrenze mehr (stark farbiges Licht). Bei Flimmern nennt das Abzeichen die Lampe.
+- **Zufallstest** (344 Abläufe mit springendem Licht, nicht im Repository): v3.5.1 fiel in 46 auf, darunter dauerhaft falsche Werte und Stopps; v3.5.2 in 19. Davon zeigen 13 nur in den ersten Sekunden nach einem Sprung noch 13–40 % Abweichung, 6 bleiben bei fast völliger Dunkelheit (unter 1 µmol) ohne Wert.
+- **Bleibt:** Direkt nach einem Lichtsprung kann der Wert bis zum Feinstellen (rund 5–8 s) danebenliegen. An der Höchstzeit von 100 ms zeigt das A17 weiter zu viel (57 cm +8 %, 80 cm +24 %).
+
+**Ergänzt (v3.5.1, PR #38):** Reagiert das Bild nicht nachweisbar auf einen Stellbefehl (`regelung.unbestaetigt`), bleiben Anzeige, Kalibrierung und Trainingspunkte gesperrt; nach zwei Läufen ohne Beleg (`regelung.ohneBeleg`) stoppt die Messung (seit v3.5.2 nur bei unverändertem Bild, s. oben). Der Schwarzwert bleibt möglich. Fehlt die Kennlinie, weil sich das Licht beim ersten Einstellen geändert hat, lag der Wert bis zu einem Drittel daneben; seit v3.5.2 nur noch bis zum Feinstellen.
 
 **Umgesetzt (v3.5.0), am echten Gerät noch nicht geprüft.** `regleBelichtung` stellt die Belichtung laufend so ein, dass der hellste Farbkanal im Mittel bei 150 liegt (`REG_ZIEL`), und der Wert ergibt sich aus der nötigen Zeit.
 
 - **Wann:** direkt nach dem Start einmal genau (auf 15 % linear), danach, wenn das Bild 1 s außerhalb von etwa 100–200 liegt. Innerhalb davon gleicht die Kennlinie aus. Höchstzeit 100 ms.
-- **Kennlinie:** Die Schritte der Regelung liefern Paare aus Zeit und Helligkeit (`kennlinie`). `kurvenFaktor` rechnet den Rohwert damit auf den Wert am Ziel um. Punkte mit Steigung außerhalb 0,5–5 gelten als „Licht hat sich währenddessen geändert“ und werden verworfen. **Schwäche:** Ändert sich das Licht nur mäßig, während geregelt wird, entsteht eine etwas falsche Kennlinie; sie gilt bis zum nächsten Nachregeln. Nahe am Ziel wirkt sie sich kaum aus.
+- **Kennlinie:** Die Schritte der Regelung liefern Paare aus Zeit und Helligkeit (`kennlinie`). `kurvenFaktor` rechnet den Rohwert damit auf den Wert am Ziel um. Punkte mit Steigung außerhalb 0,5–5 gelten als „Licht hat sich währenddessen geändert“ und werden verworfen. **Schwäche:** Ändert sich das Licht nur mäßig, während geregelt wird, entsteht eine etwas falsche Kennlinie; sie gilt bis zum nächsten Nachregeln (seit v3.5.2 spätestens, wenn das Licht ruhig ist). Nahe am Ziel wirkt sie sich kaum aus.
 - **Unsicherheit:** `kennlinieUnsicherheit` (CSV `uKurve`) wächst, je weiter das Bild vom Ziel und von gemessenen Punkten entfernt ist. Schätzung, keine Messung.
 - **Rohwert-Basis:** `ISO_MODEL` 3. Ältere Kalibrierungen werden nicht mehr angewendet (nicht umrechenbar) und einmal gemeldet; die Sonderwege für Altbestände (Kalibrierung ohne Lichtprofil, reiner Faktor, ISO-Stufen, altes „Unbekannt“) sind damit entfallen.
 - **Simulation:** mit den Kurven von A17 und A20s bleibt Anzeige durch Licht über Faktor 1000 auf etwa 2 % gleich. Das zeigt, dass die Rechnung stimmt, **nicht**, dass echte Handys sich so verhalten: Die Testkamera setzt voraus, dass Zeit und Licht gleich wirken und die Kurve fest ist.
-- **Was bleibt:** ein fester Faktor je Gerät (Blende, Empfindlichkeit, Papier). Aus den Aufzeichnungen vom 25.12. gerechnet dürfte Birne 1 bei 25 cm am A17 etwa 7–8 und am A20s etwa 4–5 µmol zeigen. Das ist Sache der Kalibrierung.
+- **Was bleibt:** ein Unterschied zwischen den Geräten (Blende, Empfindlichkeit, Papier, Farbe). Bis v3.5.1 stand hier „fester Faktor je Gerät“. Das ist zweifelhaft: Linearisiert ist Rot bei beiden Handys fast gleich, das A20s sieht aber nur etwa ein Viertel des Grüns und fast kein Blau. Der Unterschied kann also von der Lampenart abhängen, und eine Kalibrierung gälte dann nur dafür. Aus den Aufzeichnungen vom 25.12. gerechnet dürfte Birne 1 bei 25 cm am A17 etwa 7–8 und am A20s etwa 4–5 µmol zeigen. Das ist Sache der Kalibrierung.
 
-**Prüfung am Gerät:** Birne 1 bei 25 und 11 cm, je 15 s warten. Erwartet: an **beiden** Handys das 4,0- bis 5,2-Fache. Danach Protokoll exportieren: `regelung` (Schritte, `ergebnis`), `bereich`.
+**Prüfung am Gerät (Testplan, beide Handys, 80-g/m²-Papier, sonst dunkler Raum):**
+
+1. **Abstand:** Birne 1 bei 25 und 11 cm, bis zur **Mitte** der Birne gemessen, je 15 s warten. Erwartet: etwa das 5-Fache (bis zum Glas gemessen etwa das 4-Fache), A17 etwa 1,7-mal so viel wie A20s. Wer mehr Punkte will: 15, 21 und 30 cm. Ab 57 cm reicht das Licht dieser Birne nicht.
+2. **Bewegung (v3.5.2):** 15 s bei 25 cm, 4 s bei 11 cm, zurück auf 25 cm, 15 s warten. Erwartet: derselbe Wert wie am Anfang, kein „Bild dunkel“.
+3. **Tageslicht am Fenster,** ohne direkte Sonne, beide Handys direkt nacheinander an derselben Stelle. Ist das Verhältnis A17 zu A20s deutlich anders als unter der Birne, liegt der Unterschied an der Farbe; bleibt es gleich, spricht das für einen festen Gerätefaktor.
+4. Protokoll exportieren: `regelung` (Schritte, `ergebnis`), `bereich`.
+
+Nicht brauchbar sind mehrere Papierlagen zum Bestimmen der Durchlässigkeit: Das Licht wird zwischen den Blättern hin- und hergeworfen.
 
 **Vorgeschichte und Messdaten:**
 
@@ -386,5 +404,5 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 - **Reine Funktionen** gehören zwischen `/* ===PURE-PIPELINE-BEGIN=== */` und `…-END`, sonst sieht `test_pipeline.js` sie nicht. Neue Funktionen dort in die Export-Liste oben im Test eintragen.
 - **Ablauf prüfen** statt nur Funktionen: `tests/test_messablauf.js` fährt das echte Skript mit simulierter Kamera, Frames und Uhr. Neue Fehler im Zusammenspiel dort als Regressionstest anlegen; gegen den Stand vor dem Fix laufen lassen (`node tests/test_messablauf.js pfad/zu/alter/index.html`), um zu sehen, dass der Test den Fehler wirklich fängt.
 - **Rohwert-Basis:** Alles, was `rawPPFDUncalibrated` verändert (Konstanten, ISO-/Belichtungsfaktoren, Schwarzwert, PAR-Gewichte), entwertet gespeicherte Kalibrierungen und mischt Trainingsdaten. Dann das Modell-Kennzeichen (`ISO_MODEL`, CSV `isoModell`) hochzählen und `tools/auswertung.js` nachziehen.
-- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 461 Tests in v3.5.1). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
+- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 471 Tests in v3.5.2). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
 - **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`). Seit v3.4.31: je Kamerastart ein eigener Track, der nach `stop()` keine Befehle mehr annimmt; `app.sichtbar(false)` schickt die App in den Hintergrund; `app.lauf(s)` lässt Messschleife *und* Uhr laufen (`frames(n)` allein löst keine Timer aus); `androidKamera()` ist eine Kamera nach dem Chrome-Quellcode (`verloren:1` verliert den ersten Belichtungsbefehl wie A17 und A20s; ihre Kennlinie ist sRGB, sagt also nichts über die Genauigkeit; mit `kurve:KURVEN.A17` bzw. `.A20s` folgt sie seit v3.4.33 den gemessenen Kurven aus Punkt 19, mit `farbe:[r,g,b]` liefert sie farbiges Licht, `app.einfrieren(true)` hält ihr Bild an; seit v3.5.0 ahmt `bereich:{streckung:true}` den Bereichsfehler nach, `taub:n=>…` Befehle, die nur scheinbar wirken, und `fleck:true` helle Stellen im Bild). Einzelne Tests: `NUR='Muster' node tests/test_messablauf.js`. Sie ist ein Modell: Ein echtes Handy ersetzt sie nicht.
