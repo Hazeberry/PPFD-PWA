@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.5.2</title>
+<title>PPFD Meter Pro v3.5.3</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,7 +96,7 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.5.2</span>
+  <span class="app-title">PPFD Meter Pro v3.5.3</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
@@ -215,7 +215,7 @@
   </div>
 
   <div class="calib-note">
-    v3.5.2 · Exakte sRGB-EOTF (IEC 61966-2-1) · Belichtung auf feste Bildhelligkeit · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.5.3 · Exakte sRGB-EOTF (IEC 61966-2-1) · Belichtung auf feste Bildhelligkeit · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
     Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
     Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab gemeldetem Wert · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
@@ -1535,11 +1535,16 @@ const CALIB_RAW_WAIT_MSG='Messwert wird noch gemittelt – etwa eine Sekunde ruh
 // v3.4.28: Dieselbe Pruefung fuer Kalibrierung UND Trainingspunkt (vorher nur
 // Kalibrierung, Trainingspunkte blieben Einzelbilder - HANDOFF Punkt 7).
 // Liefert {raw} oder {error} mit der Meldung fuer den Nutzer.
+// v3.5.3: Ebenso abgelehnt, solange die Belichtung nicht zum Licht passt (feinSperre): Der
+// Rohwert haengt dann an der Kennlinie. War die beim Bewegen falsch gemessen, stand er
+// ruhig, aber falsch da, und die Kalibrierung blieb auch nach dem Feinstellen falsch.
+const FEIN_WAIT_MSG='Belichtung ist für dieses Licht noch nicht fertig eingestellt – Handy etwa 5 Sekunden ruhig halten, dann erneut versuchen.';
 function calibRawCheck(){
   const raw=calibRawValue();
   if(raw===null) return{error:CALIB_RAW_WAIT_MSG};
   const sp=calibRawMedian.spread();
   if(sp!==null&&sp>CALIB_RAW_MAX_SPREAD) return{error:'Messwert schwankt noch (Spanne '+(sp*100).toFixed(0)+' % in der letzten Sekunde) – ruhig halten, bis er steht, dann erneut versuchen.'};
+  if(feinSperre()) return{error:FEIN_WAIT_MSG};
   return{raw:raw};
 }
 function updateCalibRawDisplay(){
@@ -3184,7 +3189,13 @@ const REG_WARTEN_MS=1000,REG_RUHIG_MS=3000,REG_T_MAX=1000,REG_SCHRITTE=7,REG_BEF
 const REG_CLIP=0.15;                  // Anteil uebersteuerter Pixel, wie 'critical' im ClippingDetector
 const BEREICH_KEY='ppfd_bereich_v2'; // v1 kann auf falsch gelesenen 10-/12-Bit-Bildern beruhen
 const regelung={};
-function resetRegelung(){Object.assign(regelung,{erst:true,aus:false,unbestaetigt:false,ohneBeleg:0,fehler:0,seit:null,fruehestens:0,deckel:null,kurve:null,bereich:null,min:null,max:null,lauf:null,schwankt:false,offen:false,ruhe:null,ende:null});
+// v3.5.3: Median weniger Bilder, damit ein einzelnes Ausreisserbild das Speichern nicht sperrt.
+const feinMedian=new RollingMedian(7);
+// Laenger sperrt feinSperre nicht: Unter flackerndem Licht wird es nie ruhig genug zum
+// Feinstellen, kalibrieren soll man dort trotzdem koennen.
+const FEIN_SPERRE_MS=8000;
+function resetRegelung(){Object.assign(regelung,{erst:true,aus:false,unbestaetigt:false,ohneBeleg:0,fehler:0,seit:null,fruehestens:0,deckel:null,kurve:null,bereich:null,min:null,max:null,lauf:null,schwankt:false,offen:false,ruhe:null,ende:null,fein:null});
+  feinMedian.reset();
   // Gespeichertes Urteil (s. pruefeBereich) sofort anwenden - im Auto-Modus wird nicht geprueft.
   gammaLUT=buildLinearLUT(gespeicherterBereich()==='voll');
 }
@@ -3209,23 +3220,33 @@ function pruefeDeckel(t,lin,ende){
   if(lin<0.5*d.lin*Math.pow(Math.min(1,t/d.bei),REG_N_MAX)||(ende&&lin<0.5*ende)) regelung.deckel=null;
 }
 function signalPruefbar(lin,clip){return lin>=SIGNAL_CRIT_LIN&&clip<=0.05;}
+// Helligkeit neben dem Ziel, anders als am Ende des letzten Laufs (oder der wurde nicht
+// fertig), und die Belichtung laesst sich noch aendern: Es muss genau eingestellt werden.
+function feinNoetig(lin,weg){
+  return lin>=SIGNAL_CRIT_LIN&&Math.abs(Math.log(lin/REG_ZIEL_LIN))>REG_FEIN&&weg>=0.05
+    &&(regelung.offen||!(Math.abs(Math.log(lin/regelung.ende))<0.1));
+}
+function feinSperre(){return regelung.fein!==null&&performance.now()-regelung.fein<FEIN_SPERRE_MS;}
 function regelungFaellig(lin,clip){
   const hs=hardwareSettings,now=performance.now();
-  if(!hs?.constraintsApplied||regelung.aus||clipStepInProgress||!(lin>=0)||now<regelung.fruehestens){regelung.seit=null;return false;}
+  if(!hs?.constraintsApplied||regelung.aus||clipStepInProgress||!(lin>=0)){regelung.seit=regelung.fein=null;feinMedian.reset();return false;}
   const v=lin/REG_ZIEL_LIN,t=hs.exposureTime/EXP_UNIT;
   pruefeDeckel(t,lin,regelung.ende);
   const g=regelGrenzen();
   if(!g) return false;
+  const wegBei=l=>Math.abs(Math.log(naechsteBelichtung(t,l,regelung.kurve,g.min,g.max)/t));
+  const med=feinMedian.push(lin);
+  if(feinNoetig(med,wegBei(med))) regelung.fein??=now;else regelung.fein=null;
+  if(now<regelung.fruehestens){regelung.seit=null;return false;}
   // Nach dem Aufdecken sofort nachregeln, auch wenn das erste Bild noch clippt.
   if(regelung.erst||(regelung.unbestaetigt&&lin>=SIGNAL_CRIT_LIN&&(clip<=0.05||t>g.min*1.05))) return true;
-  const weg=Math.abs(Math.log(naechsteBelichtung(t,lin,regelung.kurve,g.min,g.max)/t));
+  const weg=wegBei(lin);
   // v3.5.2: Licht ruhig (REG_RUHIG_MS auf 5 %), aber neben dem Ziel und anders als am Ende des
   // letzten Laufs (oder der wurde nicht fertig): noch einmal genau einstellen. Dann haengt der Wert nicht an der Kennlinie,
   // die bei bewegtem Handy falsch gemessen sein oder fehlen kann.
   const l=Math.max(lin,1e-9);
   if(!regelung.ruhe||Math.abs(Math.log(l/regelung.ruhe.lin))>0.05) regelung.ruhe={lin:l,seit:now};
-  if(now-regelung.ruhe.seit>=REG_RUHIG_MS&&lin>=SIGNAL_CRIT_LIN&&Math.abs(Math.log(v))>REG_FEIN&&weg>=0.05
-    &&(regelung.offen||!(Math.abs(Math.log(l/regelung.ende))<0.1))) return true;
+  if(now-regelung.ruhe.seit>=REG_RUHIG_MS&&feinNoetig(l,weg)) return true;
   if((v>=REG_UNTEN&&v<=REG_OBEN)||weg<0.15){regelung.seit=null;return false;}
   regelung.seit??=now;
   return now-regelung.seit>=REG_WARTEN_MS;
@@ -3333,7 +3354,7 @@ async function regleBelichtung(lauf){
     else{dunkler=t;if(heller!==null&&heller<=t) heller=null;}
     const g=regelGrenzen();
     const eigene=kennlinie(punkte);
-    let neu=naechsteBelichtung(t,lin,eigene||kurve,g.min,g.max);
+    const frei=naechsteBelichtung(t,lin,eigene||kurve,g.min,g.max);let neu=frei;
     // v3.5.2: Wie weit ein ausgebranntes Bild ueber dem Ziel liegt, ist nicht zu sehen. Die
     // Kennlinie haelt es fuer knapp darueber und braucht dann viele kleine Schritte.
     if(m.clip>0.5) neu=Math.max(g.min,Math.min(neu,t/4));
@@ -3341,6 +3362,10 @@ async function regleBelichtung(lauf){
     // einer falschen Kennlinie (bei bewegtem Handy gemessen) pendelte die Belichtung sonst
     // zwischen zu hell und zu dunkel, auch wenn das Handy laengst ruhig lag.
     if(dunkler!==null&&heller!==null&&!(neu>dunkler*1.05&&neu<heller/1.05)) neu=Math.min(g.max,Math.sqrt(dunkler*heller));
+    // v3.5.3: Die Eingrenzung ist zu, das Bild aber noch neben dem Ziel - dann stammt sie aus
+    // anderem Licht (Handy wurde mitten im Lauf bewegt). Bis v3.5.2 endete der Lauf hier und
+    // galt als fertig, der Wert blieb bei ruhigem Handy dauerhaft falsch.
+    if(Math.abs(Math.log(neu/t))<0.05&&Math.abs(Math.log(frei/t))>=0.05){vergiss();neu=frei;}
     if(Math.abs(Math.log(neu/t))<0.05){grund='Grenze';break;}
     const n=await schritt(neu,m);
     if(!n){ok=false;break;}

@@ -1,6 +1,6 @@
 # Handoff: offene Punkte
 
-Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.5.2**. CI läuft seit PR #27/#28 (`CI.md`).
+Erstellt nach v3.4.27 (PR #26), Stand jetzt **v3.5.3**. CI läuft seit PR #27/#28 (`CI.md`).
 
 Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und seit v3.4.28 auch, was davon inzwischen erledigt oder entschieden ist. Was behoben ist, steht in den PR-Beschreibungen und im README. Zeilennummern beziehen sich auf `index.html` zum Zeitpunkt des Schreibens und verschieben sich mit jeder Änderung – im Zweifel nach dem Funktionsnamen suchen.
 
@@ -26,7 +26,7 @@ Diese Datei sammelt, was **bewusst nicht** erledigt wurde, und warum – und sei
 | 16 | Diagnose-Protokoll für Kamera-Verhalten | Werkzeug | **erledigt** (v3.4.29–31), erste Aufzeichnungen von A17 und A20s ausgewertet |
 | 17 | Wert bei „Signal: Zu dunkel“ sieht aus wie eine Messung | Anzeige | **offen** – Umsetzung |
 | 18 | Software-Gain-Regler ohne Nutzen | Produktentscheidung | **offen** |
-| 19 | Wert hängt von der Belichtungszeit ab (A17, A20s) | Messfehler (groß) | **umgesetzt** (v3.5.0, bewegtes Handy v3.5.2) – Prüfung an A17 und A20s ist der **wichtigste nächste Schritt** |
+| 19 | Wert hängt von der Belichtungszeit ab (A17, A20s) | Messfehler (groß) | **umgesetzt** (v3.5.0, bewegtes Handy v3.5.2/3) – Prüfung an A17 und A20s ist der **wichtigste nächste Schritt** |
 | 20 | Flacker-Warnung ohne Flackern (A20s, A17) | Fehlalarm | **erledigt** (v3.4.32) – Test an wirklich flackernder Lampe offen |
 | 21 | Stehendes Bild, Farblicht, „Unbekannt“, Platzhalter-Zahl, CSV-Angaben | Review | **erledigt** (v3.4.33) – am Gerät noch nicht geprüft |
 | 22 | Helligkeitsbereich der Kamera vom Browser falsch gedeutet (A20s, evtl. A17) | Messfehler (groß) | **umgesetzt** (v3.5.0) – Beweis am Gerät offen |
@@ -287,7 +287,14 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 
 ## 19. Wert hängt von der Belichtungszeit ab (A17, A20s)
 
-**Ergänzt (v3.5.2), Review mit bewegtem Handy.** Alles aus der Simulation mit den Kurven beider Handys, am Gerät nicht beobachtet. Zugehörige Tests: letzter Abschnitt in `tests/test_messablauf.js`.
+**Ergänzt (v3.5.3), externes Review zu v3.5.2 (Befund R1), nachgestellt und bestätigt.** Nur Simulation, am Gerät nicht beobachtet. Beide Fehler gab es schon in v3.5.1.
+
+- **Speichern vor dem Feinstellen:** Mit falscher Kennlinie stand der Rohwert etwa 1,5–3 s nach einem Lichtwechsel ruhig, aber falsch da; Kalibrierung und Trainingspunkt nahmen ihn an (A17 13,1 statt 9,2, A20s 9,1 statt 5,6). `feinSperre` lehnt jetzt ab, solange das Bild neben dem Ziel liegt und die Belichtung sich noch ändern lässt (`feinNoetig`, dieselbe Bedingung wie für das Feinstellen). Beurteilt wird der Median aus 7 Bildern, ein Ausreißerbild sperrt also nicht. Höchstens `FEIN_SPERRE_MS`, weil es unter flackerndem Licht nie ruhig genug zum Feinstellen wird. Danach kann dort bei falscher Kennlinie weiterhin ein falscher Wert gespeichert werden.
+- **Lauf endet zu früh (im Review nicht enthalten):** Wurde das Handy mitten im Einregeln bewegt, galt die Eingrenzung `dunkler`/`heller` aus dem alten Licht weiter. Der Lauf endete mit „Grenze“ neben dem Ziel und galt als fertig, der Wert blieb 13–14 % zu hoch. Ist die Eingrenzung zu, obwohl das Bild noch nicht passt, wird sie jetzt verworfen.
+- **Zufallstest** (90 Bewegungen je Handy, danach alle 0,5 s ein Kalibrierversuch, nicht im Repository): Mindestens 10 % daneben lagen in v3.5.2 109 von 3663 angenommenen Kalibrierungen (3,0 %), jetzt 30 von 3335 (0,9 %). 29 davon entstehen beim Klick eine halbe Sekunde nach dem Lichtwechsel, eine nach einer Sekunde; da sind die neuen Bilder zum Teil noch nicht angekommen.
+- **Nicht behoben, nur Beobachtung:** Lässt eine Kamera Belichtungszeiten nur in Stufen von etwa 25 % oder gröber zu, hält die App das für „keine Reaktion“ und sperrt oder stoppt (auch in v3.5.2). Bis 10 % geht es. Für A17 und A20s gibt es in den Protokollen keinen Hinweis darauf.
+
+**Ergänzt (v3.5.2), Review mit bewegtem Handy.** Alles aus der Simulation mit den Kurven beider Handys, am Gerät nicht beobachtet. Zugehörige Tests: Abschnitt „v3.5.2“ in `tests/test_messablauf.js`.
 
 - **Hängende Obergrenze (`regelung.deckel`, seit v3.5.0):** Der Vergleichswert kam aus dem ersten Bild *nach* dem Nachregeln. War das Handy da schon wieder von der Lampe weg, fiel die Grenze nie. Von 48 Bewegungen (näher und zurück) waren 21 danach falsch und 7 gesperrt, jetzt sind alle richtig. Die Grenze fällt, wenn das Ziel ohne Übersteuerung erreicht ist oder das Bild zu dunkel für das alte Licht ist (`pruefeDeckel`).
 - **Stopp bei langsam bewegter Hand (seit v3.5.1):** Gestoppt wird nur noch, wenn das Bild trotz anderer Zeit zweimal gleich blieb. Sonst bleibt der Wert gesperrt, die App zeigt „Licht schwankt“ und versucht es weiter (`regelung.schwankt`).
@@ -312,7 +319,8 @@ Nach dem gescheiterten Start standen dort also weiter 253 ms. Das ist kein Sonde
 1. **Abstand:** Birne 1 bei 25 und 11 cm, bis zur **Mitte** der Birne gemessen, je 15 s warten. Erwartet: etwa das 5-Fache (bis zum Glas gemessen etwa das 4-Fache), A17 etwa 1,7-mal so viel wie A20s. Wer mehr Punkte will: 15, 21 und 30 cm. Ab 57 cm reicht das Licht dieser Birne nicht.
 2. **Bewegung (v3.5.2):** 15 s bei 25 cm, 4 s bei 11 cm, zurück auf 25 cm, 15 s warten. Erwartet: derselbe Wert wie am Anfang, kein „Bild dunkel“.
 3. **Tageslicht am Fenster,** ohne direkte Sonne, beide Handys direkt nacheinander an derselben Stelle. Ist das Verhältnis A17 zu A20s deutlich anders als unter der Birne, liegt der Unterschied an der Farbe; bleibt es gleich, spricht das für einen festen Gerätefaktor.
-4. Protokoll exportieren: `regelung` (Schritte, `ergebnis`), `bereich`.
+4. **Kalibriersperre (v3.5.3):** Handy von 25 auf 20 cm bringen und nach etwa 2 s kalibrieren. Entweder erscheint „noch nicht fertig eingestellt“, oder der Wert ändert sich danach nicht mehr nennenswert. Danach zurücksetzen.
+5. Protokoll exportieren: `regelung` (Schritte, `ergebnis`), `bereich`.
 
 Nicht brauchbar sind mehrere Papierlagen zum Bestimmen der Durchlässigkeit: Das Licht wird zwischen den Blättern hin- und hergeworfen.
 
@@ -404,5 +412,5 @@ Nicht brauchbar sind mehrere Papierlagen zum Bestimmen der Durchlässigkeit: Das
 - **Reine Funktionen** gehören zwischen `/* ===PURE-PIPELINE-BEGIN=== */` und `…-END`, sonst sieht `test_pipeline.js` sie nicht. Neue Funktionen dort in die Export-Liste oben im Test eintragen.
 - **Ablauf prüfen** statt nur Funktionen: `tests/test_messablauf.js` fährt das echte Skript mit simulierter Kamera, Frames und Uhr. Neue Fehler im Zusammenspiel dort als Regressionstest anlegen; gegen den Stand vor dem Fix laufen lassen (`node tests/test_messablauf.js pfad/zu/alter/index.html`), um zu sehen, dass der Test den Fehler wirklich fängt.
 - **Rohwert-Basis:** Alles, was `rawPPFDUncalibrated` verändert (Konstanten, ISO-/Belichtungsfaktoren, Schwarzwert, PAR-Gewichte), entwertet gespeicherte Kalibrierungen und mischt Trainingsdaten. Dann das Modell-Kennzeichen (`ISO_MODEL`, CSV `isoModell`) hochzählen und `tools/auswertung.js` nachziehen.
-- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 471 Tests in v3.5.2). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
+- **Tests:** `npm install` einmalig, dann `npm test` (8 Suites, 474 Tests in v3.5.3). Ohne Abhängigkeiten: `npm run test:nodeps`. Browser: `npx playwright install --with-deps chromium`, dann `npm run test:browser` (lokal mit vorhandenem Chromium: `CHROMIUM_EXECUTABLE_PATH=…`). Beides läuft in der CI (`CI.md`).
 - **Test-Attrappe `test_messablauf.js`:** `requestAnimationFrame` ist seit v3.4.28 eine Warteschlange wie im Browser (vorher verdrängte jeder weitere rAF-Aufruf – etwa die Balken-Animation der Schwarzwertmessung – die Messschleife), Elemente haben eine Kindliste (`kinder`). Seit v3.4.31: je Kamerastart ein eigener Track, der nach `stop()` keine Befehle mehr annimmt; `app.sichtbar(false)` schickt die App in den Hintergrund; `app.lauf(s)` lässt Messschleife *und* Uhr laufen (`frames(n)` allein löst keine Timer aus); `androidKamera()` ist eine Kamera nach dem Chrome-Quellcode (`verloren:1` verliert den ersten Belichtungsbefehl wie A17 und A20s; ihre Kennlinie ist sRGB, sagt also nichts über die Genauigkeit; mit `kurve:KURVEN.A17` bzw. `.A20s` folgt sie seit v3.4.33 den gemessenen Kurven aus Punkt 19, mit `farbe:[r,g,b]` liefert sie farbiges Licht, `app.einfrieren(true)` hält ihr Bild an; seit v3.5.0 ahmt `bereich:{streckung:true}` den Bereichsfehler nach, `taub:n=>…` Befehle, die nur scheinbar wirken, und `fleck:true` helle Stellen im Bild). Einzelne Tests: `NUR='Muster' node tests/test_messablauf.js`. Sie ist ein Modell: Ein echtes Handy ersetzt sie nicht.
