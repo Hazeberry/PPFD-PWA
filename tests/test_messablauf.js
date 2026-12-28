@@ -154,7 +154,7 @@ const EINSCHWINGEN=300;
 //
 // bereich (v3.5.0): {melden, streckung} - was VideoFrame als colorSpace.fullRange meldet und
 // ob der Browser die Werte (faelschlich) von 16-235 auf 0-255 streckt (HANDOFF Punkt 22).
-// taub(n): true = der n-te Belichtungsbefehl wird angenommen, aber nicht ausgefuehrt.
+// taub(n,zeit): true = der n-te Belichtungsbefehl wird angenommen, aber nicht ausgefuehrt.
 // fleck: jede fuenfte Bildspalte ist 8-mal so hell wie der Rest.
 //
 // kurve (v3.4.33): statt der sRGB-Kurve die gemessene Helligkeit eines Handys.
@@ -173,7 +173,7 @@ function kurvenWert(punkte,x){
   return Math.min(255,Math.max(0,y0+(y1-y0)*(x-x0)/(x1-x0)));
 }
 function kurvenZeit(punkte,y){let x=0;while(x<5000&&kurvenWert(punkte,x)<y) x++;return x;}
-function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,farbe=null,kurve=null,bereich=null,taub=()=>false,fleck=false,navigator,store}={}){
+function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,farbe=null,kurve=null,bereich=null,taub=()=>false,fleck=false,navigator,store,facingMode}={}){
   const K=4*1284*0.0185;                                          // PPFD = Ylin*K/(ISO*t), Profil Sonnenlicht
   const pixel=y=>{y=Math.min(1,Math.max(0,y));return Math.round(255*(y<=0.0031308?12.92*y:1.055*Math.pow(y,1/2.4)-0.055));};
   let licht=0,app=null,weg=0,steht=false,roh=[0,0,0],gemeldet=null;const befehle=[];const soll={auto:true,zeit:333,iso:100};
@@ -192,15 +192,15 @@ function androidKamera({manuell=true,max=2533.57195,verzug=0,fps=30,verloren=0,f
   };
   const cam={caps:manuell?{exposureMode:['continuous','manual'],exposureTime:{min:0.13196,max},iso:{min:100,max:800},
       ...(verloren?{whiteBalanceMode:['continuous','manual'],colorTemperature:{min:2850,max:7000,step:50}}:{})}:{},
-    settings:{exposureMode:'continuous',exposureTime:333,iso:100},
+    settings:{exposureMode:'continuous',exposureTime:333,iso:100,facingMode},
     onApply:(c,k)=>{
       for(const x of c.advanced||[]){
         if(x.exposureMode) soll.auto=x.exposureMode==='continuous';
-        if(x.exposureTime){befehle.push(x.exposureTime);if(taub(befehle.length)) gemeldet=x.exposureTime;else{soll.zeit=x.exposureTime;gemeldet=null;}}
+        if(x.exposureTime){befehle.push(x.exposureTime);if(taub(befehle.length,x.exposureTime)) gemeldet=x.exposureTime;else{soll.zeit=x.exposureTime;gemeldet=null;}}
         if((x.whiteBalanceMode&&weg<verloren)||(x.exposureTime&&weg===1&&weg<verloren)){weg++;soll.auto=true;const z=zeit();soll.auto=false;soll.zeit=z;}
         if(x.iso) soll.iso=x.iso;
       }
-      k.settings={exposureMode:soll.auto?'continuous':'none',exposureTime:gemeldet??soll.zeit,iso:soll.iso};
+      k.settings={facingMode,exposureMode:soll.auto?'continuous':'none',exposureTime:gemeldet??soll.zeit,iso:soll.iso};
       if(!verzug) zeige(bild());
     }};
   app=makeApp({cam,store,navigator});
@@ -1485,6 +1485,235 @@ await t('Sehr wenig Licht: Belichtung an der Grenze, Wert mit Hinweis und groess
   assert.ok(app.befehle.at(-1)<=1000,'laenger als 100 ms');
   assert.ok(/Bild dunkel/.test(app.txt('uncertaintyVal')),app.txt('uncertaintyVal'));
   assert.ok(app.ev('lastFrameSnapshot.uKurve')>0);
+});
+
+console.log('== v3.5.1: Messwert und Speicherung bei Kamerafehlern ==');
+const laufendeKamera=async(licht,opts={})=>{
+  const app=androidKamera({verzug:4,...opts});
+  app.licht(licht);await app.start();await app.lauf(16);
+  return app;
+};
+function keineUebernahme(app){
+  assert.strictEqual(app.txt('ppfdVal'),'–––');
+  app.kalibrieren(140);app.trainingspunkt(140);
+  assert.deepStrictEqual(app.kalibKeys(),[]);
+  assert.deepStrictEqual(app.punkte(),[]);
+  assert.strictEqual(app.ev('customCalibFactor'),null);
+}
+
+await t('R1: verlorene Rueckstellung nach Kennlinien-Test wird wiederholt',async()=>{
+  // Die Kamera bestaetigt den ersten Rueckweg von 24 auf 40 nur im Cache.
+  let probe=false,verloren=false;
+  const app=await laufendeKamera(70,{taub:(i,t)=>{
+    if(Math.abs(t-24)<0.01) probe=true;
+    if(probe&&!verloren&&t===40){verloren=true;return true;}
+    return false;
+  }});
+  assert.ok(verloren);
+  stimmt(app,70,'vor der Kalibrierung');
+  app.kalibrieren(70);
+  nahe(app.ev('customCalibFactor'),1,0.03);
+});
+
+await t('R1: ignorierte Befehle bei Dunkelheit und Saettigung sperren Messwert und Speicherung',async()=>{
+  for(const [licht,extrem] of [[150,0],[50,500]]){
+    let ignorieren=false;
+    const app=await laufendeKamera(licht,{taub:()=>ignorieren});
+    stimmt(app,licht,'vorher');
+    const n=app.befehle.length;
+    ignorieren=true;app.licht(extrem);await app.lauf(10);
+    assert.ok(app.befehle.length>n);
+    app.licht(licht);await app.lauf(12);
+    keineUebernahme(app);
+    assert.ok(app.toasts.some(m=>/Belichtung nicht bestätigt/.test(m)));
+  }
+});
+
+await t('R1: Lichtwechsel beim Aufdecken ersetzt keine Gegenprobe',async()=>{
+  let ignorieren=false;
+  const app=await laufendeKamera(70,{taub:()=>ignorieren});
+  stimmt(app,70,'vorher');
+  assert.ok(app.ev('regelung.kurve'));
+  ignorieren=true;app.licht(0);await app.lauf(10);
+  app.licht(150);await app.lauf(0.5);
+  app.licht(70);await app.lauf(10);
+  keineUebernahme(app);
+  assert.strictEqual(app.tracks[0].readyState,'ended');
+});
+
+await t('R1: Lichtwechsel waehrend der Gegenprobe (Handy wird hingelegt) stoppt die Messung nicht',async()=>{
+  for(const [g,von,d] of [['A17',5,1.3],['A20s',5,1.7],['A20s',1.5,0.9],['A20s',0.1,0.1]]){
+    const wo=g+' Licht '+von+' nach '+d+' s: ';
+    const ref=androidKamera({kurve:KURVEN[g],verzug:12});ref.licht(1);await ref.start();await ref.lauf(14);
+    const app=androidKamera({kurve:KURVEN[g],verzug:12});app.licht(von);await app.start();await app.lauf(d);app.licht(1);await app.lauf(20);
+    assert.strictEqual(app.tracks[0].readyState,'live',wo+app.toasts.join());
+    assert.strictEqual(app.ev('regelung.unbestaetigt'),false,wo);
+    assert.ok(/\d/.test(app.txt('ppfdVal')),wo+app.txt('ppfdVal'));
+    nahe(app.raw(),ref.raw(),0.12,wo);
+  }
+});
+
+await t('R1: Licht kommt erst waehrend des ersten Einstellens - Kennlinie wird trotzdem gemessen',async()=>{
+  for(const g of ['A17','A20s']){
+    const app=androidKamera({kurve:KURVEN[g],verzug:12});app.licht(0.05);await app.start();await app.lauf(0.1);app.licht(1);await app.lauf(18);
+    assert.ok(app.ev('regelung.kurve'),g);
+    const r=app.raw();app.licht(1.3);await app.lauf(4);
+    nahe(app.raw(),1.3*r,0.06,g);
+  }
+});
+
+await t('Schwarzwert geht auch, wenn die Linse schon eine Weile abgedeckt ist; Kalibrieren bleibt gesperrt',async()=>{
+  const app=androidKamera({kurve:KURVEN.A20s,verzug:12});app.licht(1);await app.start();await app.lauf(14);
+  app.licht(0);await app.lauf(8);
+  assert.strictEqual(app.ev('regelung.unbestaetigt'),true);
+  app.kalibrieren(140);assert.deepStrictEqual(app.kalibKeys(),[]);
+  app.ev('measureBlackLevel()');await app.lauf(6);
+  assert.ok(app.store.ppfd_blackLevelRGB_v1_user,app.toasts.join(' | '));
+});
+
+await t('R1: Clip-Stufe wirksam, aber Treiber meldet noch die alte Belichtungszeit',async()=>{
+  let ignorieren=false;
+  const app=await laufendeKamera(70,{taub:()=>ignorieren});
+  stimmt(app,70,'vorher');
+  ignorieren=true;app.licht(20);await app.lauf(12);
+  assert.strictEqual(app.ev('regelung.aus'),true);
+  ignorieren=false;
+  const track=app.tracks[0],lesen=track.getSettings;
+  const vorher=lesen().exposureTime;
+  track.getSettings=()=>({...lesen(),exposureTime:vorher});
+  app.licht(500);await app.lauf(8);
+  nahe(app.belichtung(),vorher*1e-4/4,0.01,'Clip-Stufe am Sensor');
+  assert.ok(protokoll(app).some(e=>e.typ==='clipStufe'&&e.reason==='no-effect'));
+  keineUebernahme(app);
+});
+
+await t('R2: ein verspaeteter Befehl darf keine weitere Messung mit alter Zeit erzeugen',async()=>{
+  const app=await laufendeKamera(50);
+  stimmt(app,50,'vorher');
+  const alt=app.cam.onApply;
+  let fertig=false;
+  app.cam.onApply=async(...args)=>{
+    await new Promise(r=>app.ev('setTimeout')(r,6100));
+    alt(...args);fertig=true;
+  };
+  app.licht(150);await app.lauf(15);
+  assert.ok(fertig);assert.strictEqual(app.tracks[0].readyState,'ended');
+  keineUebernahme(app);
+  app.cam.onApply=alt;
+  await app.start();await app.lauf(16);stimmt(app,150,'Neustart');
+});
+
+await t('R2: auch die Clip-Stufe hat eine Frist und loest die Sperre',async()=>{
+  const app=await laufendeKamera(70);
+  stimmt(app,70,'vorher');
+  const n=app.befehle.length;
+  let wartet=false;
+  app.ev('regelung.aus=true'); // gezielt den unabhaengigen Clip-Pfad ausloesen
+  app.cam.onApply=()=>{wartet=true;return new Promise(()=>{});};
+  app.licht(500);await app.lauf(15);
+  assert.ok(wartet);assert.strictEqual(app.befehle.length,n);
+  assert.strictEqual(app.ev('clipStepInProgress'),false);
+  assert.strictEqual(app.tracks[0].readyState,'ended');
+  keineUebernahme(app);
+});
+
+await t('R3: kein aktuelles Videobild, auch bei beendetem Track keine alten Daten speichern',async()=>{
+  const app=await laufendeKamera(100);
+  stimmt(app,100,'vorher');
+  app.el('videoFeed').readyState=1;
+  app.kalibrieren(100);app.trainingspunkt(100); // vor dem naechsten Animationsframe
+  await app.frames(2);keineUebernahme(app);
+  app.el('videoFeed').readyState=4;await app.lauf(2);stimmt(app,100,'wieder da');
+  app.einfrieren(true);app.tracks[0].readyState='ended';app.el('videoFeed').readyState=1;
+  await app.lauf(4);keineUebernahme(app);
+  assert.strictEqual(app.txt('reliabilityVal'),'–');
+});
+
+await t('R4: tatsaechliche Kameraseite bestimmt Kalibrierung, Schwarzwert und Trainingspunkt',async()=>{
+  const store={};
+  const front=await laufendeKamera(70,{store});
+  front.kalibrieren(140);
+  const key='ppfd_calib2_v1_user_AUTO';
+  assert.strictEqual(JSON.parse(store[key]).p1.ref,140);
+  nahe(front.ev('customCalibFactor'),2,0.03);
+  front.ev('stopCamera()');
+  store.ppfd_blackLevelRGB_v1_user=JSON.stringify({r:0.01,g:0.01,b:0.01});
+  const back=await laufendeKamera(70,{store,facingMode:'environment'});
+  stimmt(back,70,'Rueckkamera');
+  assert.strictEqual(back.ev('blackLevelLin'),0);
+  assert.strictEqual(back.ev('customCalibFactor'),null);
+  assert.match(back.txt('cameraToggle'),/Rückkamera/);
+  back.trainingspunkt(70);assert.strictEqual(back.punkte()[0].kamera,'environment');
+  back.kalibrieren(70);
+  assert.strictEqual(JSON.parse(store.ppfd_calib2_v1_environment_AUTO).p1.ref,70);
+  assert.strictEqual(JSON.parse(store[key]).p1.ref,140);
+});
+
+await t('R4: verspaetetes Rohbild der Frontkamera aendert den Bereich der Rueckkamera nicht',async()=>{
+  const app=makeApp({cam:MANUELL()});
+  let alt=true,beendet=false;
+  globalThis.VideoFrame=class{
+    constructor(){this.format='I420';this.colorSpace={fullRange:false};this.codedWidth=8;this.codedHeight=4;}
+    allocationSize(){return 48;}
+    async copyTo(buf){
+      if(alt){
+        await new Promise(r=>app.ev('setTimeout')(r,800));
+        buf.fill(2);beendet=true;
+      }else buf.fill(100);
+      return [{offset:0,stride:8}];
+    }
+    close(){}
+  };
+  try{
+    await app.start();await app.frames(2);
+    assert.ok(app.ev('regelung.lauf'));
+    app.ev('stopCamera()');alt=false;
+    app.cam.settings.facingMode='environment';
+    await app.start();await app.lauf(12);
+    assert.ok(beendet);
+    assert.strictEqual(app.ev('cameraFacing'),'environment');
+    assert.strictEqual(app.ev('gespeicherterBereich()'),null);
+    assert.strictEqual(app.ev('regelung.bereich'),'unbekannt');
+  }finally{delete globalThis.VideoFrame;}
+});
+
+await t('R5: Speicherfehler beim Kalibrieren aendert weder Speicher noch aktive Kalibrierung',async()=>{
+  const app=await laufendeKamera(70);
+  const key='ppfd_calib2_v1_user_AUTO';
+  app.kalibrieren(140);
+  const alt=app.store[key],faktor=app.ev('customCalibFactor');
+  assert.strictEqual(JSON.parse(alt).p1.ref,140);
+  app.licht(150);await app.lauf(12);
+  const versuche=[];
+  app.ev('localStorage').setItem=k=>{versuche.push(k);throw new Error('quota');};
+  app.ev('openCalibModal()');
+  const meldungen=app.kalibrieren(300);
+  assert.deepStrictEqual(versuche,[key]);
+  assert.match(meldungen.join(' '),/nicht gespeichert/);
+  assert.strictEqual(app.store[key],alt);
+  assert.strictEqual(app.ev('customCalibFactor'),faktor);
+  assert.strictEqual(app.ev('calibPoints'),1);
+  assert.ok(app.el('calibModal').classList.contains('open'));
+});
+
+await t('R6: keine Bereichskorrektur aus einzelnen Bytes von 10-/12-Bit-Pixeln',async()=>{
+  let format,offen=0;
+  globalThis.VideoFrame=class{
+    constructor(){this.format=format;this.colorSpace={fullRange:false};this.codedWidth=8;this.codedHeight=4;offen++;}
+    allocationSize(){return 96;}
+    async copyTo(buf){new Uint16Array(buf.buffer).fill(512);return [{offset:0,stride:16}];}
+    close(){offen--;}
+  };
+  try{
+    for(format of ['I420P10','I422P12','I444P10']){
+      const app=makeApp({store:{ppfd_bereich_v1_user:JSON.stringify({ua:'Node-Test',urteil:'voll'})}});
+      assert.strictEqual((await app.ev('leseRohbild()')).y50,undefined);
+      await app.ev('pruefeBereich(null,40,null)');
+      assert.strictEqual(app.ev('regelung.bereich'),'unbekannt');
+      assert.strictEqual(app.ev('gespeicherterBereich()'),null);
+      assert.strictEqual(offen,0);
+    }
+  }finally{delete globalThis.VideoFrame;}
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');

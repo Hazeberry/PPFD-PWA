@@ -123,16 +123,24 @@ async function scenario(browser, url, kind, directory) {
         MediaStreamTrack.prototype[method] = function () { return strip(original.call(this)); };
       }
     });
-    // window.testDark = covered lens: the app reads its frames through drawImage.
-    if (kind === 'dark') await context.addInitScript(() => {
-      window.testDark = true;
+    // Chromium's animated test pattern clips 10–20% of pixels and ignores
+    // exposure commands. Simulate a diffuser and exposure response for the
+    // two scenarios that require measurable light. Keep the real video,
+    // settings, raw planes and frame callbacks. Node covers ignored commands.
+    if (kind === 'camera' || kind === 'dark') await context.addInitScript(dark => {
+      window.testDark = dark;
       const original = CanvasRenderingContext2D.prototype.drawImage;
-      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
-        if (!window.testDark) return original.apply(this, args);
-        this.fillStyle = '#000';
+      CanvasRenderingContext2D.prototype.drawImage = function (src, ...args) {
+        if (!(src instanceof HTMLVideoElement)) return original.call(this, src, ...args);
+        original.call(this, src, ...args);
+        const t = src.srcObject.getVideoTracks()[0].getSettings().exposureTime;
+        const gray = Math.min(255, Math.round(150 * Math.sqrt(t / 40)));
+        this.save();
+        this.fillStyle = window.testDark ? '#000' : `rgba(${gray},${gray},${gray},0.7)`;
         this.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        this.restore();
       };
-    });
+    }, kind === 'dark');
     await page.goto(url);
     // Observe each rendered numeric value, including repeated equal values.
     await page.evaluate(() => {
@@ -145,14 +153,22 @@ async function scenario(browser, url, kind, directory) {
     await page.locator('#startBtn').click();
     if (kind === 'camera') await page.waitForFunction(() => window.testValues.length >= 10);
     // Placeholder: no number at all since v3.4.33, so wait for the badge instead.
-    if (kind === 'placeholder') await page.waitForFunction(() => /Platzhalter/.test(document.querySelector('#zoneBadge').textContent));
+    // Read one frame atomically. The next fake frame can already be clipped.
+    const placeholder = kind === 'placeholder' && await page.waitForFunction(() => {
+      const badge = document.querySelector('#zoneBadge').textContent;
+      return /Platzhalter/.test(badge) && {
+        badge, uncertainty: document.querySelector('#uncertaintyVal').textContent,
+        ppfd: document.querySelector('#ppfdVal').textContent,
+      };
+    });
     const mode = await page.locator('#hardwareVal').textContent();
     if (kind === 'dark') await darkStart(page);
     else if (kind === 'placeholder') {
       assert.equal(mode, 'Software (no-manual-control)');
-      assert.match(await page.locator('#zoneBadge').textContent(), /Nur Platzhalter – keine Messung/);
-      assert.match(await page.locator('#uncertaintyVal').textContent(), /Keine Messung:/);
-      assert.equal(await page.locator('#ppfdVal').textContent(), '–––');
+      const frame = await placeholder.jsonValue();
+      assert.match(frame.badge, /Nur Platzhalter – keine Messung/);
+      assert.match(frame.uncertainty, /Keine Messung:/);
+      assert.equal(frame.ppfd, '–––');
       assert.deepEqual(await page.evaluate(() => window.testValues), [], 'Placeholder must not show a number');
       await calibrationIsBlocked(page);
     } else {

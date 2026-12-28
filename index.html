@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PPFD Meter">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>PPFD Meter Pro v3.5.0</title>
+<title>PPFD Meter Pro v3.5.1</title>
 <style>
   :root{--bg:#0d1f10;--surface:#152118;--border:#2a3d2c;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--text:#e8f5ea;--muted:#6b8f6e;--card-bg:#1a2f1e;--blue:#60a5fa;--purple:#c084fc;--mono:ui-monospace,'Roboto Mono','Cascadia Mono',Menlo,Consolas,monospace;--sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -96,7 +96,7 @@
 </head>
 <body>
 <header>
-  <span class="app-title">PPFD Meter Pro v3.5.0</span>
+  <span class="app-title">PPFD Meter Pro v3.5.1</span>
   <div class="status-dot" id="statusDot"></div>
 </header>
 <main>
@@ -215,7 +215,7 @@
   </div>
 
   <div class="calib-note">
-    v3.5.0 · Exakte sRGB-EOTF (IEC 61966-2-1) · Belichtung auf feste Bildhelligkeit · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
+    v3.5.1 · Exakte sRGB-EOTF (IEC 61966-2-1) · Belichtung auf feste Bildhelligkeit · PAR-Gewichtung · Adaptiver Kalman · Uniformitäts-CV (3×3) · Qualitätsindex Q · GUM-Unsicherheit (±%, k=2) · Status-Checkliste<br>
     Rolling-Shutter Flicker · Adaptives Subsampling · FSM Hysterese · Persistente Kalibrierung (v2) · WB-Lock · Zielband-Fallback · EV-Anti-Clipping<br>
     Flicker-Periodizität · Start-Race-Guard · Clipping-Priorität · Kalibrier-Guards · Signal-Flag · Manuelle Lichtprofile · Reine Pipeline-Funktionen<br>
     Manual-Exposure-Gate · Watchdog nach Permission · Tune-Zeitbudget · Schwarzwert-Abbruch-Guards · State-Glow-Fix · Gain-Slider-Sync · Verify ab gemeldetem Wert · PWM-robuste Bandprüfung · Stream-lokaler Cleanup · PROC-Konstanten · Video-Ready-Abort · Audio-Resume<br>
@@ -1543,7 +1543,7 @@ function calibRawCheck(){
 function updateCalibRawDisplay(){
   const el=document.getElementById('currentRawVal');
   if(!el) return;
-  if(camStall.active||exposureStatus(hardwareSettings).placeholder){el.textContent='–––';return;} // v3.4.33: kein Messwert
+  if(camStall.active||regelung.unbestaetigt||exposureStatus(hardwareSettings).placeholder){el.textContent='–––';return;} // v3.4.33: kein Messwert
   const v=calibRawValue();
   el.textContent=v===null?(isMeasuring&&currentRawPPFDUncalibrated>0?'wird gemittelt …':'–––'):(v<10?v.toFixed(1):String(Math.round(v)));
 }
@@ -1704,10 +1704,11 @@ const CAMERA_STALL_MS=2000,CAMERA_STALL_SAME_MS=1000,CAMERA_STALL_RESUME_MS=500;
 const camStall={active:false,sig:null,sigSince:0,letzterEintrag:0,weiterSeit:null};
 function resetCameraStall(){camStall.active=false;camStall.sig=null;camStall.sigSince=0;camStall.weiterSeit=null;}
 function frameSignature(d){let h=0;for(let i=0;i<d.length;i+=68) h=(Math.imul(h,31)+d[i]+(d[i+1]<<8)+(d[i+2]<<16))|0;return h;}
+function cameraUnavailable(){
+  return isMeasuring&&(video.readyState<2||activeStream?.getVideoTracks()[0]?.readyState==='ended');
+}
 function cameraStalled(data){
-  let tr=null;try{tr=activeStream?.getVideoTracks()[0]||null;}catch(e){}
-  if(tr&&tr.readyState==='ended') return true;
-  if(!diagCam.verfuegbar) return !!(tr&&tr.muted===true);
+  if(!diagCam.verfuegbar) return activeStream?.getVideoTracks()[0]?.muted===true;
   const now=performance.now(),alter=diagCam.letztes===null?0:now-diagCam.letztes;
   const grenze=Math.max(CAMERA_STALL_MS,4000*(hardwareSettings?.exposureTime||0));
   if(alter<=grenze-CAMERA_STALL_SAME_MS){camStall.sig=null;return false;}
@@ -1731,7 +1732,7 @@ function showCameraStall(){
   kalman.reset();ppfdMedian.reset();temporalStats.reset();calibRawMedian.reset();acceptedStreak=0;
   clipCriticalFrames=0;blackFrameCount=0;lastQuality=null;lastUncertainty=null;
   const set=(id,t)=>{document.getElementById(id).textContent=t;};
-  set('ppfdVal','–––');document.getElementById('ppfdVal').style.opacity='0.4';
+  set('currentRawVal','–––');set('ppfdVal','–––');document.getElementById('ppfdVal').style.opacity='0.4';
   set('zoneBadge','Kamerabild steht – keine Messung');
   document.getElementById('zoneBadge').style.color='var(--amber)';document.getElementById('zoneBadge').style.borderColor='var(--amber)';
   set('uncertaintyVal','Keine Messung: Die Kamera liefert keine neuen Bilder');
@@ -1827,7 +1828,9 @@ async function leseRohbild(){
   try{
     f=new VideoFrame(video);
     const cs=f.colorSpace||{},out={format:f.format??null,vollbereich:cs.fullRange??null,matrix:cs.matrix??null};
-    if(!/^(I420|I422|I444|NV12)/.test(String(f.format))) return out; // kein lesbares Y
+    // Nur diese Formate haben ein Byte je Y-Wert. Bei I420P10 usw. waere
+    // das niederwertige Byte keine Helligkeit und koennte den Bereich falsch festlegen.
+    if(!['I420','I420A','I422','I444','NV12'].includes(f.format)) return out;
     const buf=new Uint8Array(f.allocationSize()),lay=await f.copyTo(buf);
     const w=f.visibleRect?.width??f.codedWidth,h=f.visibleRect?.height??f.codedHeight,hist=new Uint32Array(256);
     let n=0,sum=0;
@@ -2083,7 +2086,9 @@ function loadBlackLevel(){
 const BLACKLEVEL_PLACEHOLDER_MSG='Schwarzwert geht nur mit fester Belichtung: Kamera erst im Licht starten, bis „Hardware-Modus: Manuell“ dasteht, dann hier tippen und die Linse abdecken.';
 async function measureBlackLevel(){
   if(!isMeasuring){showError('Erst Messung starten, dann Linse komplett abdecken.');return;}
-  if(camStall.active){showError(CAMERA_STALL_MSG);return;} // v3.4.33
+  if(camStall.active||cameraUnavailable()){showError(CAMERA_STALL_MSG);return;} // v3.4.33
+  // Eine unbestaetigte Belichtung sperrt hier nicht: Bei abgedeckter Linse laesst sie sich
+  // nicht bestaetigen, und der Schwarzwert wird nicht durch die Belichtungszeit geteilt.
   if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.5.0: Belichtung wechselt gerade
   if(exposureStatus(hardwareSettings).placeholder){showError(BLACKLEVEL_PLACEHOLDER_MSG);return;}
   // v3.3.13 FIX (Review): isMeasuring wurde nur am Anfang geprüft. Stoppte
@@ -2094,7 +2099,8 @@ async function measureBlackLevel(){
   // von der alten stammten. Jetzt: Facing beim Start festhalten, vor jedem
   // Sample prüfen, unter dem festgehaltenen Key speichern.
   const startFacing=cameraFacing;
-  const measurementAborted=()=>!isMeasuring||cameraFacing!==startFacing;
+  const startStream=activeStream;
+  const measurementAborted=()=>!isMeasuring||cameraFacing!==startFacing||activeStream!==startStream||cameraUnavailable()||camStall.active;
   const btn=document.getElementById('measureBlackLevelBtn');
   const overlay=document.getElementById('blOverlay'),bar=document.getElementById('blBar'),label=document.getElementById('blLabel');
   const originalText=btn.textContent;
@@ -2521,8 +2527,10 @@ function deleteCalibPoint(n){
   if(!confirm('Kalibrierpunkt '+n+' (roh '+fmtCal(p.raw)+' → '+fmtCal(p.ref)+' µmol) löschen?')) return;
   pts.splice(n-1,1);
   // Der verbleibende Punkt wird Punkt 1 (reine Steigung, offsetfrei).
-  if(pts.length===0){try{localStorage.removeItem(calibStorageKey());}catch(e){}}
-  else{d.p1=pts[0];d.p2=null;try{localStorage.setItem(calibStorageKey(),JSON.stringify(d));}catch(e){}}
+  try{
+    if(pts.length===0) localStorage.removeItem(calibStorageKey());
+    else{d.p1=pts[0];d.p2=null;localStorage.setItem(calibStorageKey(),JSON.stringify(d));}
+  }catch(e){showError('Kalibrierpunkt konnte nicht gelöscht werden. Gerätespeicher prüfen.');return;}
   loadCalib();
   updateCalibDisplay();
   showError(pts.length===0
@@ -2559,12 +2567,12 @@ const EXPOSURE_PLACEHOLDER_MSG='Die Kamera regelt die Belichtung selbst – eine
 function softwareGainActive(){return useSoftwareGain&&Math.abs(gainController.gain-1)>1e-9;}
 const gainNeutralMsg=()=>'Software-Gain steht auf '+gainController.gain.toFixed(2)+'× – für Kalibrierung und Trainingspunkte erst auf Neutral (1,00×) stellen. Der Regler steckt sonst im gespeicherten Wert und springt beim nächsten Kamerastart zurück.';
 function applyCalibration(){
-  if(camStall.active){showError(CAMERA_STALL_MSG);return;} // v3.4.33
+  if(camStall.active||cameraUnavailable()){showError(CAMERA_STALL_MSG);return;} // v3.4.33
   // v3.4.31: vor der Einschwing-Sperre - deren Rat ("warten, bis der Messwert
   // angezeigt wird") fuehrt im Auto-Modus nirgendwohin, dort kommt keiner.
   if(exposureStatus(hardwareSettings).placeholder){showError(EXPOSURE_PLACEHOLDER_MSG);return;} // v3.4.27
   if(isMeasuring&&!settleTimer.settled){showError(SETTLE_WAIT_MSG);return;}
-  if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. Punkt 3 bei stepDownExposureManual
+  if(clipStepInProgress||regelung.unbestaetigt){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. Punkt 3 bei stepDownExposureManual
   if(softwareGainActive()){showError(gainNeutralMsg());return;} // v3.4.27
   // v3.4.22: Profilwechsel noch nicht eingerechnet -> Rohwert gehoert zum alten Profil.
   if(profileSwitchPending){showError(PROFILE_SWITCH_WAIT_MSG);return;}
@@ -2612,7 +2620,8 @@ function applyCalibration(){
   // wird dabei entfernt - sonst bliebe er als stiller Fallback fuer alle
   // anderen Profile liegen und genau der Fehler, der hier behoben wird,
   // bestuende fuer sie weiter.
-  try{localStorage.setItem(calibStorageKey(),JSON.stringify(d));}catch(e){}
+  try{localStorage.setItem(calibStorageKey(),JSON.stringify(d));}
+  catch(e){showError('Kalibrierung konnte nicht gespeichert werden. Gerätespeicher prüfen. Die bisherige Einstellung bleibt aktiv.');return;}
   try{localStorage.removeItem(calibLegacyKey());}catch(e){}
   try{localStorage.removeItem(CALIB_KEY+'_'+cameraFacing);}catch(e){} // Legacy-Faktor ersetzt
   customCalibFactor=c.slope;calibOffset=c.offset;calibPoints=c.points;calibVeraltet=false;
@@ -2658,9 +2667,13 @@ function countCalibKeys(facing){
 function resetCalibration(){
   customCalibFactor=null;calibOffset=0;calibPoints=0;calibVeraltet=false;
   calibP1=null;calibP2=null;calibFit=null; // v3.4.10
-  let removed=0;
+  let removed=0,failed=false;
   for(const k of calibKeysFor(cameraFacing)){
-    try{if(localStorage.getItem(k)!==null){localStorage.removeItem(k);removed++;}}catch(e){}
+    try{if(localStorage.getItem(k)!==null){localStorage.removeItem(k);removed++;}}catch(e){failed=true;}
+  }
+  if(failed){
+    loadCalib();updateCalibDisplay();
+    showError('Kalibrierung konnte nicht vollständig zurückgesetzt werden. Gerätespeicher prüfen.');return;
   }
   updateCalibDisplay();
   const other=cameraFacing==='user'?'environment':'user';
@@ -2697,10 +2710,10 @@ async function initTrainDevice(){
 }
 function saveTrainPoint(){
   if(!isMeasuring||!lastFrameSnapshot){showError('Erst Messung starten – Datenpunkt braucht einen Live-Frame.');return;}
-  if(camStall.active){showError(CAMERA_STALL_MSG);return;} // v3.4.33
+  if(camStall.active||cameraUnavailable()){showError(CAMERA_STALL_MSG);return;} // v3.4.33
   if(exposureStatus(hardwareSettings).placeholder){showError(EXPOSURE_PLACEHOLDER_MSG);return;} // v3.4.27, s. applyCalibration
   if(!settleTimer.settled){showError(SETTLE_WAIT_MSG);return;} // v3.4.18, s. applyCalibration
-  if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. applyCalibration
+  if(clipStepInProgress||regelung.unbestaetigt){showError(CLIP_STEP_WAIT_MSG);return;} // v3.4.20, s. applyCalibration
   if(softwareGainActive()){showError(gainNeutralMsg());return;} // v3.4.27, s. applyCalibration
   // v3.4.27: lastFrameSnapshot stammt noch aus dem Frame VOR dem Profilwechsel
   // (anderes Profil, anderer Rohwert) - derselbe Moment, den applyCalibration sperrt.
@@ -2801,14 +2814,18 @@ function updatePixelStep(currentStep,kalmanInnovation){
 }
 
 function updateCameraToggleLabel(){document.getElementById('cameraToggle').textContent=cameraFacing==='user'?'📷 Front (Diffusor)':'📷 Rückkamera';}
-async function toggleCamera(){
-  if(isStarting) return;
-  cameraFacing=cameraFacing==='user'?'environment':'user';
+function selectCameraFacing(facing){
+  cameraFacing=facing;
   try{localStorage.setItem('ppfd_camera',cameraFacing);}catch(e){}
   updateCameraToggleLabel();
   loadCalib(); // v3.4.0: Zwei-Punkt/Legacy je Kamera neu laden
   blackLevelRGB=loadBlackLevel();blackLevelLin=blackLevelY(blackLevelRGB);
   updateBlackLevelNote();
+  updateCalibDisplay();
+}
+async function toggleCamera(){
+  if(isStarting) return;
+  selectCameraFacing(cameraFacing==='user'?'environment':'user');
   if(isMeasuring){stopCamera();await startCamera();}
 }
 
@@ -2856,6 +2873,14 @@ async function startCamera(){
     myStream=activeStream; // v3.3.16: an diesen Versuch binden (s. abortCleanup oben)
     // v3.4.29: Diagnose - was die Kamera anbietet und meldet, bevor die App etwas stellt.
     {const tr=activeStream.getVideoTracks()[0];
+     // facingMode:ideal ist ein Wunsch. Vor der ersten Messung alle
+     // kameragebundenen Werte fuer die tatsaechlich gelieferte Seite laden.
+     const facing=tr?.getSettings().facingMode;
+     if(facing&&facing!==cameraFacing){
+       if(facing!=='user'&&facing!=='environment') throw new Error('Unbekannte Kameraseite. Andere Kamera wählen.');
+       selectCameraFacing(facing);
+       showError('Gewählte Kamera nicht verfügbar. Verwende '+(facing==='user'?'Frontkamera':'Rückkamera')+' mit ihren eigenen Einstellungen.');
+     }
      diag('start',{kamera:cameraFacing,geraet:tr&&tr.label,faehigkeiten:tr?diagCaps(tr):null,einstellungen:tr?diagSettings(tr):null});
      diagInstrumentTrack(tr);}
     const watchdog=new Promise((_,reject)=>{wdTimer=setTimeout(()=>reject(new Error('watchdog-timeout')),15000);});
@@ -3002,7 +3027,7 @@ function stopCamera(){
   isMeasuring=false;
   releaseWakeLock();
   clipCriticalFrames=0;clipEvApplied=false;clipHintShown=false;clipStepInProgress=false;clipSteppedDown=false;lowAfterStepFrames=0;lowAfterStepHintShown=false;
-  regelung.lauf=null; // v3.5.0: laufende Regelung bricht ab
+  regelung.lauf=null;regelung.unbestaetigt=false; // laufende Regelung bricht ab
   blackFrameCount=0;blackHintShown=false;resetExposureRetry();resetCameraStall();
   if(animationFrameId){cancelAnimationFrame(animationFrameId);animationFrameId=null;}
   if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}
@@ -3153,9 +3178,9 @@ const CLIP_HINT_MSG='Sensor dauerhaft übersteuert – Abstand zur Lampe erhöhe
 const REG_UNTEN=0.42,REG_OBEN=1.9;    // linear zum Ziel, entspricht etwa 100 bis 200 von 255
 const REG_WARTEN_MS=1000,REG_T_MAX=1000,REG_SCHRITTE=7,REG_BEFEHL_MS=5000; // Zeiten in 100 us bzw. ms
 const REG_CLIP=0.15;                  // Anteil uebersteuerter Pixel, wie 'critical' im ClippingDetector
-const BEREICH_KEY='ppfd_bereich_v1';
+const BEREICH_KEY='ppfd_bereich_v2'; // v1 kann auf falsch gelesenen 10-/12-Bit-Bildern beruhen
 const regelung={};
-function resetRegelung(){Object.assign(regelung,{erst:true,aus:false,fehler:0,seit:null,fruehestens:0,deckel:null,kurve:null,bereich:null,min:null,max:null,lauf:null});
+function resetRegelung(){Object.assign(regelung,{erst:true,aus:false,unbestaetigt:false,ohneBeleg:0,fehler:0,seit:null,fruehestens:0,deckel:null,kurve:null,bereich:null,min:null,max:null,lauf:null});
   // Gespeichertes Urteil (s. pruefeBereich) sofort anwenden - im Auto-Modus wird nicht geprueft.
   gammaLUT=buildLinearLUT(gespeicherterBereich()==='voll');
 }
@@ -3171,7 +3196,8 @@ function regelGrenzen(){
   }
   return{min:regelung.min,max:Math.max(regelung.min,Math.min(regelung.max,regelung.deckel?.t??Infinity))};
 }
-function regelungFaellig(lin){
+function signalPruefbar(lin,clip){return lin>=SIGNAL_CRIT_LIN&&clip<=0.05;}
+function regelungFaellig(lin,clip){
   const hs=hardwareSettings,now=performance.now();
   if(!hs?.constraintsApplied||regelung.aus||clipStepInProgress||!(lin>=0)||now<regelung.fruehestens){regelung.seit=null;return false;}
   if(regelung.deckel){
@@ -3180,8 +3206,9 @@ function regelungFaellig(lin){
   }
   const g=regelGrenzen();
   if(!g) return false;
-  if(regelung.erst) return true;
   const v=lin/REG_ZIEL_LIN,t=hs.exposureTime/EXP_UNIT;
+  // Nach dem Aufdecken sofort nachregeln, auch wenn das erste Bild noch clippt.
+  if(regelung.erst||(regelung.unbestaetigt&&lin>=SIGNAL_CRIT_LIN&&(clip<=0.05||t>g.min*1.05))) return true;
   if((v>=REG_UNTEN&&v<=REG_OBEN)||Math.abs(Math.log(naechsteBelichtung(t,lin,regelung.kurve,g.min,g.max)/t))<0.15){regelung.seit=null;return false;}
   regelung.seit??=now;
   return now-regelung.seit>=REG_WARTEN_MS;
@@ -3205,24 +3232,39 @@ async function messeSignal(){
     if(n>=REG_RUHE||Math.max(...l)-Math.min(...l)<=Math.max(0.04*lin,1e-4)) return{lin,kanal,clip};
   }
 }
+// Ein abgelaufenes Promise.race haelt den Treiber nicht an. Auf diesem
+// Stream darf ein verspaeteter Befehl keine weitere Messung beeinflussen.
+async function setExposureTime(track,t){
+  let timer;
+  try{
+    await Promise.race([
+      track.applyConstraints({advanced:[{exposureTime:t}]}),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Belichtungs-Timeout')),REG_BEFEHL_MS);})
+    ]);
+  }finally{clearTimeout(timer);}
+}
+function stopUnconfirmedExposure(){
+  stopCamera();
+  showError('Belichtung nicht bestätigt – Messung gestoppt. Kamera im Licht neu starten.');
+}
 async function regleBelichtung(lauf){
   const track=activeStream.getVideoTracks()[0],hs=hardwareSettings;
-  const abbruch=()=>{if(!isMeasuring||regelung.lauf!==lauf) throw new Error('abgebrochen');};
+  const abbruch=()=>{
+    if(!isMeasuring||regelung.lauf!==lauf) throw new Error('abgebrochen');
+    if(cameraUnavailable()||camStall.active) throw new Error(CAMERA_STALL_MSG);
+  };
   const stelle=async t=>{
-    let timer=null;
-    try{await Promise.race([track.applyConstraints({advanced:[{exposureTime:t}]}),new Promise((_,j)=>{timer=setTimeout(()=>j(new Error('keine Antwort')),REG_BEFEHL_MS);})]);}
-    finally{clearTimeout(timer);}
+    abbruch();
+    await setExposureTime(track,t);
     await waitForFrames(track,VERIFY_SETTLE_MS);
     abbruch();
     let live;try{live=track.getSettings().exposureTime;}catch(e){}
-    const ist=Number.isFinite(live)&&live>0?live:t;
-    hs.exposureTime=ist*EXP_UNIT; // auch nach einem spaeteren Fehler passt die Zeit zum Bild
-    return ist;
+    return Number.isFinite(live)&&live>0?live:t;
   };
   let t=hs.exposureTime/EXP_UNIT;const von=t,punkte=[],spur=[];
   const merke=m=>{
     spur.push({belichtung:Math.round(t*100)/100,kanal:Math.round(m.kanal*10)/10,lin:Math.round(m.lin*1e5)/1e5,clip:Math.round(m.clip*1000)/1000});
-    if(m.lin>=SIGNAL_CRIT_LIN&&m.clip<0.05&&m.kanal<=TUNE_Y_MAX) punkte.push({t,lin:m.lin});
+    if(!regelung.unbestaetigt&&m.lin>=SIGNAL_CRIT_LIN&&m.clip<0.05&&m.kanal<=TUNE_Y_MAX) punkte.push({t,lin:m.lin});
   };
   // Ein Schritt. Reagiert das Bild trotz Nachwartens nicht wie erwartet, geht es zurueck auf
   // die vorige Zeit und noch einmal nachsehen: Ist das Bild dort wie vorher, hat die Kamera
@@ -3233,23 +3275,32 @@ async function regleBelichtung(lauf){
     const alt=t,erwartet=Math.log(ziel/t);
     t=await stelle(ziel);
     let m=await messeSignal();abbruch();
-    const reagiert=()=>vorher.lin<SIGNAL_CRIT_LIN||vorher.clip>0.05||Math.log(Math.max(m.lin,1e-9)/vorher.lin)/erwartet>=0.3;
+    // Schwarz oder gesaettigt: weiter nachregeln, aber die vom Treiber
+    // zurueckgemeldete Wunschzeit erst nach einer sichtbaren Reaktion nutzen.
+    if(!signalPruefbar(vorher.lin,vorher.clip)){
+      regelung.unbestaetigt=true;
+      merke(m);return m;
+    }
+    const reagiert=()=>t!==alt&&Math.log(Math.max(m.lin,1e-9)/vorher.lin)/erwartet>=0.3;
     for(let k=0;k<2&&!reagiert();k++){await waitForFrames(track,300);m=await messeSignal();abbruch();}
+    // Nach einem blinden Schritt kann auch ein Lichtwechsel wie die
+    // erwartete Reaktion aussehen. Erst die Gegenprobe hebt die Sperre auf.
     if(reagiert()){merke(m);return m;}
     t=await stelle(alt);
     m=await messeSignal();abbruch();
     if(Math.abs(Math.log(Math.max(m.lin,1e-9)/vorher.lin))<0.2) return null;
+    regelung.unbestaetigt=true;
     punkte.length=0;merke(m);
     return m;
   };
   let grund='eingestellt';
-  await pruefeBereich(track,t,stelle);
+  await pruefeBereich(track,t,stelle,abbruch);
   abbruch();
   let m=await messeSignal();abbruch();merke(m);
   let ok=true;
   for(let i=0;i<REG_SCHRITTE;i++){
     let lin=m.lin;
-    if(m.clip>REG_CLIP){regelung.deckel={t:t/1.3,lin:null};lin=Math.max(lin,REG_ZIEL_LIN*2);}
+    if(m.clip>REG_CLIP||(regelung.unbestaetigt&&m.clip>0.05)){regelung.deckel={t:t/1.3,lin:null};lin=Math.max(lin,REG_ZIEL_LIN*2);}
     else if(Math.abs(Math.log(Math.max(lin,1e-9)/REG_ZIEL_LIN))<=REG_FEIN) break;
     const g=regelGrenzen(),neu=naechsteBelichtung(t,lin,kennlinie(punkte)||regelung.kurve,g.min,g.max);
     if(Math.abs(Math.log(neu/t))<0.05){grund='Grenze';break;}
@@ -3257,15 +3308,43 @@ async function regleBelichtung(lauf){
     if(!n){ok=false;break;}
     m=n;
   }
-  // Lag das Bild schon richtig, fehlt noch die Kennlinie: einmal kuerzer und zurueck.
-  if(ok&&!kennlinie(punkte)&&!regelung.kurve&&m.lin>=SIGNAL_CRIT_LIN){
+  // Nach blinden Schritten braucht auch ein Bild im Zielband einen Beleg.
+  // Beim Kennlinien-Test die Rueckkehr pruefen: getSettings() kann lediglich
+  // die angeforderte Zeit wiederholen, obwohl der Sensor noch anders belichtet.
+  const messbar=signalPruefbar(m.lin,m.clip);
+  if(ok&&messbar&&(regelung.unbestaetigt||(!kennlinie(punkte)&&!regelung.kurve))){
     const g=regelGrenzen(),hier=t,neu=t*0.6>=g.min?t*0.6:Math.min(g.max,t/0.6);
     if(Math.abs(Math.log(neu/t))>=0.15){
       const n=await schritt(neu,m);
       if(!n) ok=false;
-      else if(t!==hier) t=await stelle(hier);
+      else if(t!==hier){
+        const kurz=t;
+        const richtung=Math.sign(hier-t);
+        for(let versuch=0;versuch<2;versuch++){
+          t=await stelle(hier);
+          const zurueck=await messeSignal();abbruch();
+          if(Math.abs(t-hier)<=hier*0.01&&(zurueck.lin-n.lin)*richtung>=Math.abs(m.lin-n.lin)*0.3){
+            // Beim Aufdecken den alten Dunkelwert nicht in die Anzeige mitteln.
+            if(regelung.unbestaetigt){kalman.reset();acceptedStreak=0;}
+            // Nach blinden Schritten fehlen die Messpunkte; diese beiden sind jetzt belegt.
+            if(!kennlinie(punkte)) punkte.push({t:kurz,lin:n.lin},{t,lin:zurueck.lin});
+            regelung.unbestaetigt=false;
+            break;
+          }
+          if(versuch===1){regelung.unbestaetigt=true;punkte.length=0;}
+        }
+      }
     }
   }
+  // Kein Beleg kann auch heissen, dass sich das Licht geaendert hat (Handy wird gerade
+  // hingelegt). Deshalb ein zweiter Lauf, bevor die Messung stoppt; Anzeige und Speichern
+  // bleiben bis dahin gesperrt.
+  if(!regelung.unbestaetigt) regelung.ohneBeleg=0;
+  else if(messbar){
+    if(++regelung.ohneBeleg>=2) throw new Error('Belichtung nicht nachweisbar');
+    grund='unbestätigt';
+  }
+  hs.exposureTime=t*EXP_UNIT;
   if(ok) regelung.fehler=0;
   else{grund='keine Reaktion';regelung.fehler++;if(regelung.fehler>=2) regelung.aus=true;}
   regelung.kurve=kennlinie(punkte)||regelung.kurve;
@@ -3278,9 +3357,12 @@ function starteRegelung(){
   clipStepInProgress=true;
   regleBelichtung(lauf).catch(e=>{
     if(regelung.lauf!==lauf) return;
+    // Bei Bildausfall bleibt die Stillstandsanzeige aktiv. Sobald das Bild
+    // zurueck ist, muss sich die Belichtung erneut am Signal nachweisen.
+    if(e.message===CAMERA_STALL_MSG){regelung.unbestaetigt=true;return;}
     console.warn('[PPFD] Belichtungs-Regelung:',e);
     diag('regelung',{ergebnis:'Fehler',fehler:String(e&&e.message||e)});
-    regelung.aus=true;
+    stopUnconfirmedExposure();
   }).then(()=>{
     if(regelung.lauf!==lauf) return;
     regelung.lauf=null;regelung.erst=false;regelung.seit=null;regelung.fruehestens=performance.now()+REG_WARTEN_MS;
@@ -3301,22 +3383,25 @@ function starteRegelung(){
 function bereichAnnahme(roh){
   return roh.vollbereich===null&&Number.isFinite(roh.y50)&&/Chrome\//.test(navigator.userAgent)?{...roh,vollbereich:false,angabe:'keine'}:roh;
 }
-async function pruefeBereich(track,t,stelle){
+async function pruefeBereich(track,t,stelle,abbruch=()=>{}){
   if(regelung.bereich) return;
   const lies=()=>{let timer=null;return Promise.race([leseRohbild().then(bereichAnnahme),new Promise(r=>{timer=setTimeout(()=>r({fehler:'keine Antwort'}),2000);})]).finally(()=>clearTimeout(timer));};
-  let roh=await lies(),urteil=bereichUrteil(roh,false),quelle='Bild';
-  if(urteil==='unbekannt'&&roh.vollbereich===false){
+  // copyTo kann noch fertig werden, wenn bereits die andere Kamera laeuft.
+  let roh=await lies();abbruch();
+  let urteil=bereichUrteil(roh,false),quelle='Bild';
+  if(urteil==='unbekannt'&&roh.vollbereich===false&&Number.isFinite(roh.y50)){
     const alt=gespeicherterBereich(),g=regelGrenzen();
     if(alt==='voll'||alt==='begrenzt'){urteil=alt;quelle='gespeichert';}
     else if(g&&g.min<=t/100&&(await messeSignal()).kanal<=200){
       quelle='Dunkeltest';
       await stelle(g.min);
-      roh=await lies();
-      if(!(roh.y50<=30)){await waitForFrames(track,300);roh=await lies();}
+      roh=await lies();abbruch();
+      if(!(roh.y50<=30)){await waitForFrames(track,300);abbruch();roh=await lies();abbruch();}
       urteil=bereichUrteil(roh,g.min<=t/400);
       await stelle(t);
     }
   }
+  abbruch();
   if(quelle!=='gespeichert'&&(urteil==='voll'||urteil==='begrenzt')){try{localStorage.setItem(BEREICH_KEY+'_'+cameraFacing,JSON.stringify({ua:navigator.userAgent,urteil}));}catch(e){}}
   regelung.bereich=urteil;
   gammaLUT=buildLinearLUT(urteil==='voll');
@@ -3333,17 +3418,16 @@ async function stepDownExposureManual(){
   if(!Number.isFinite(cur)||cur<=0||!Number.isFinite(capMin)) return {ok:false,reason:'unsupported'};
   const target=Math.max(cur/CLIP_STEP_FACTOR,capMin);
   if(target>=cur*0.95) return {ok:false,reason:'at-min'};
-  try{await track.applyConstraints({advanced:[{exposureTime:target}]});}
-  catch(e){return {ok:false,reason:'rejected'};}
+  await setExposureTime(track,target);
   await waitForFrames(track,VERIFY_SETTLE_MS);
   // Gestoppt oder neu gestartet: nichts anfassen, der Zustand gehoert dann einer
   // anderen Messkette.
   if(!isMeasuring||activeStream!==stream||!hardwareSettings?.constraintsApplied) return {ok:false,reason:'aborted'};
   let live;
   try{live=track.getSettings().exposureTime;}catch(e){live=undefined;}
-  // Mindestens die halbe Strecke muss zurueckgelegt sein, sonst hat der
-  // Treiber die Anforderung praktisch ignoriert.
-  if(!Number.isFinite(live)||live>(cur+target)/2) return {ok:false,reason:'no-effect'};
+  // Der Treiber kann einen alten Wert melden, obwohl der Sensor umgestellt
+  // hat. Dann ist auch die bisherige Zeit nicht mehr sicher verwendbar.
+  if(!Number.isFinite(live)||live<=0||live>(cur+target)/2) return {ok:false,reason:'no-effect'};
   const liveSec=live*EXP_UNIT;
   hardwareSettings.exposureTime=liveSec;
   // temporalStats haelt yMean_lin, das NICHT belichtungsnormiert ist - ein
@@ -3359,7 +3443,11 @@ async function stepDownExposureManual(){
 function processLoop(timestamp){
   if(!isMeasuring) return;
   if(!activeStream||!video.srcObject){stopCamera();return;}
-  if(video.readyState<2){animationFrameId=requestAnimationFrame(processLoop);return;}
+  if(cameraUnavailable()){
+    camStall.weiterSeit=null;
+    showCameraStall();
+    animationFrameId=requestAnimationFrame(processLoop);return;
+  }
   frameCount++;
 
   if(lastFrameTime>0){
@@ -3463,7 +3551,7 @@ function processLoop(timestamp){
 
 
   const signalLin=sensorSignalLin(avgR_lin,avgG_lin,avgB_lin);
-  if(regelungFaellig(signalLin)) starteRegelung(); // v3.5.0
+  if(regelungFaellig(signalLin,clippingPixels/sampledPixels)) starteRegelung(); // v3.5.0
   const signalStatus=classifySignal(signalLin);
   currentSignalLevel=signalStatus.level;
   if(signalStatus.level==='ok') blackHintShown=false;
@@ -3526,7 +3614,10 @@ function processLoop(timestamp){
           if(activeStream!==stream) return; // Flag gehoert inzwischen einer neuen Sitzung
           clipStepInProgress=false;
           diag('clipStufe',res); // v3.4.29
+          if(res.reason==='error'||res.reason==='no-effect'){stopUnconfirmedExposure();return;}
           if(res.ok){
+            regelung.unbestaetigt=true;
+            regelung.aus=false;
             const ms=(u)=>{const v=u*EXP_UNIT*1000;return v<1?v.toFixed(2):v<10?v.toFixed(1):String(Math.round(v));};
             showError('Dauerhaft übersteuert – Belichtung eine Stufe kürzer ('+ms(res.from)+' → '+ms(res.to)+' ms), Manuell-Modus bleibt.');
             const dbg=document.getElementById('debugExpVal');
@@ -3715,7 +3806,9 @@ function processLoop(timestamp){
   // v3.4.14: Waehrend stepDownExposureManual() umstellt, kommen Frames mit
   // neuer Belichtung an, die Formel teilt aber noch durch die alte - diese
   // Werte waeren um den Stufenfaktor falsch und duerfen nicht in den Kalman.
-  const holdKalman=isClipping||!qGateOpen||clipStepInProgress;
+  // Bei komplett schwarzem Bild bleibt die Null sichtbar. Speichern bleibt gesperrt.
+  const unsicher=regelung.unbestaetigt&&signalLin>0;
+  const holdKalman=isClipping||!qGateOpen||clipStepInProgress||unsicher;
   acceptedStreak=holdKalman?0:acceptedStreak+1;
   // v3.4.27: Kalibrier-Fenster (s. calibRawMedian) - nur akzeptierte Frames,
   // ein gehaltener Frame verwirft es.
@@ -3730,7 +3823,7 @@ function processLoop(timestamp){
   // v3.4.27: Wird der Kalman vom ersten Frame an gehalten (Q-Gate von Beginn an
   // zu), gibt es noch keinen Messwert - kalman.x steht dann auf dem Startwert 0.
   // Bisher erschien das als gehaltene "0.0", obwohl nie etwas gemessen wurde.
-  const hasValue=kalman.seeded;
+  const hasValue=kalman.seeded&&!unsicher;
   document.getElementById('ppfdVal').textContent=settleStatus.isWarmedUp?(isClipping?'———':((!hasValue||expStat.placeholder)?'–––':(displayPPFD<10?displayPPFD.toFixed(1):Math.round(displayPPFD)))):'–––';
   if(settleStatus.isWarmedUp&&!isClipping){
     const dli12=(displayPPFD*12*3600/1e6).toFixed(1);
@@ -3773,7 +3866,7 @@ function processLoop(timestamp){
     document.getElementById('uncertaintyVal').textContent='–';
     setCalibRangeLine('');
   }
-  document.getElementById('luxVal').textContent=expStat.placeholder?'–':Math.round(lux);
+  document.getElementById('luxVal').textContent=expStat.placeholder||unsicher||clipStepInProgress?'–':Math.round(lux);
   document.getElementById('yMeanVal').textContent=yMean_gamma.toFixed(1);
 
   const badgeEl=document.getElementById('zoneBadge');
@@ -3802,7 +3895,7 @@ function processLoop(timestamp){
   }
   // v3.4.21: gehaltener Wert sichtbar machen (s. heldReason) - abgedunkelte
   // Zahl und Abzeichen statt Zonenname. Die Farbe bleibt die des Zustands.
-  const held=heldReason({warmedUp:settleStatus.isWarmedUp,isClipping:isClipping,stepInProgress:clipStepInProgress,
+  const held=heldReason({warmedUp:settleStatus.isWarmedUp,isClipping:isClipping,stepInProgress:clipStepInProgress||unsicher,
     qGateOpen:qGateOpen,gateWeakest:lastQuality?.gateWeakest});
   // v3.4.27: Ein Platzhalter-Wert (s. exposureStatus) wird genauso kenntlich
   // gemacht wie ein gehaltener - sonst sieht er aus wie ein Messwert.
@@ -3813,6 +3906,11 @@ function processLoop(timestamp){
   if(placeholderShown){
     badgeEl.textContent='Nur Platzhalter – keine Messung';
     badgeEl.style.color='var(--amber)';badgeEl.style.borderColor='var(--amber)';
+  }else if(unsicher&&!clipStepInProgress&&!isClipping){
+    badgeEl.textContent='Belichtung unbestätigt – Licht prüfen';
+    badgeEl.style.color='var(--amber)';badgeEl.style.borderColor='var(--amber)';
+    document.getElementById('uncertaintyVal').textContent='Keine Messung: Belichtung noch nicht bestätigt';
+    setCalibRangeLine('');
   }else if(held){
     badgeEl.textContent=held.kind==='step'?'Belichtung stellt um':'Gehalten: '+(Q_WEAKEST_LABELS[held.weakest]||'Messgüte');
     badgeEl.style.color='var(--amber)';badgeEl.style.borderColor='var(--amber)';
