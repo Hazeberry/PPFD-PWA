@@ -2087,7 +2087,9 @@ const BLACKLEVEL_PLACEHOLDER_MSG='Schwarzwert geht nur mit fester Belichtung: Ka
 async function measureBlackLevel(){
   if(!isMeasuring){showError('Erst Messung starten, dann Linse komplett abdecken.');return;}
   if(camStall.active||cameraUnavailable()){showError(CAMERA_STALL_MSG);return;} // v3.4.33
-  if(clipStepInProgress||regelung.unbestaetigt){showError(CLIP_STEP_WAIT_MSG);return;} // v3.5.0: Belichtung wechselt gerade
+  // Eine unbestaetigte Belichtung sperrt hier nicht: Bei abgedeckter Linse laesst sie sich
+  // nicht bestaetigen, und der Schwarzwert wird nicht durch die Belichtungszeit geteilt.
+  if(clipStepInProgress){showError(CLIP_STEP_WAIT_MSG);return;} // v3.5.0: Belichtung wechselt gerade
   if(exposureStatus(hardwareSettings).placeholder){showError(BLACKLEVEL_PLACEHOLDER_MSG);return;}
   // v3.3.13 FIX (Review): isMeasuring wurde nur am Anfang geprüft. Stoppte
   // oder wechselte der Nutzer die Kamera während der ~2,5s-Messung, sampelte
@@ -3178,7 +3180,7 @@ const REG_WARTEN_MS=1000,REG_T_MAX=1000,REG_SCHRITTE=7,REG_BEFEHL_MS=5000; // Ze
 const REG_CLIP=0.15;                  // Anteil uebersteuerter Pixel, wie 'critical' im ClippingDetector
 const BEREICH_KEY='ppfd_bereich_v2'; // v1 kann auf falsch gelesenen 10-/12-Bit-Bildern beruhen
 const regelung={};
-function resetRegelung(){Object.assign(regelung,{erst:true,aus:false,unbestaetigt:false,fehler:0,seit:null,fruehestens:0,deckel:null,kurve:null,bereich:null,min:null,max:null,lauf:null});
+function resetRegelung(){Object.assign(regelung,{erst:true,aus:false,unbestaetigt:false,ohneBeleg:0,fehler:0,seit:null,fruehestens:0,deckel:null,kurve:null,bereich:null,min:null,max:null,lauf:null});
   // Gespeichertes Urteil (s. pruefeBereich) sofort anwenden - im Auto-Modus wird nicht geprueft.
   gammaLUT=buildLinearLUT(gespeicherterBereich()==='voll');
 }
@@ -3316,6 +3318,7 @@ async function regleBelichtung(lauf){
       const n=await schritt(neu,m);
       if(!n) ok=false;
       else if(t!==hier){
+        const kurz=t;
         const richtung=Math.sign(hier-t);
         for(let versuch=0;versuch<2;versuch++){
           t=await stelle(hier);
@@ -3323,15 +3326,24 @@ async function regleBelichtung(lauf){
           if(Math.abs(t-hier)<=hier*0.01&&(zurueck.lin-n.lin)*richtung>=Math.abs(m.lin-n.lin)*0.3){
             // Beim Aufdecken den alten Dunkelwert nicht in die Anzeige mitteln.
             if(regelung.unbestaetigt){kalman.reset();acceptedStreak=0;}
+            // Nach blinden Schritten fehlen die Messpunkte; diese beiden sind jetzt belegt.
+            if(!kennlinie(punkte)) punkte.push({t:kurz,lin:n.lin},{t,lin:zurueck.lin});
             regelung.unbestaetigt=false;
             break;
           }
-          if(versuch===1) throw new Error('Rückstellung ohne Bildreaktion');
+          if(versuch===1){regelung.unbestaetigt=true;punkte.length=0;}
         }
       }
     }
   }
-  if(regelung.unbestaetigt&&messbar) throw new Error('Belichtung nicht nachweisbar');
+  // Kein Beleg kann auch heissen, dass sich das Licht geaendert hat (Handy wird gerade
+  // hingelegt). Deshalb ein zweiter Lauf, bevor die Messung stoppt; Anzeige und Speichern
+  // bleiben bis dahin gesperrt.
+  if(!regelung.unbestaetigt) regelung.ohneBeleg=0;
+  else if(messbar){
+    if(++regelung.ohneBeleg>=2) throw new Error('Belichtung nicht nachweisbar');
+    grund='unbestätigt';
+  }
   hs.exposureTime=t*EXP_UNIT;
   if(ok) regelung.fehler=0;
   else{grund='keine Reaktion';regelung.fehler++;if(regelung.fehler>=2) regelung.aus=true;}

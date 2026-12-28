@@ -1541,6 +1541,36 @@ await t('R1: Lichtwechsel beim Aufdecken ersetzt keine Gegenprobe',async()=>{
   assert.strictEqual(app.tracks[0].readyState,'ended');
 });
 
+await t('R1: Lichtwechsel waehrend der Gegenprobe (Handy wird hingelegt) stoppt die Messung nicht',async()=>{
+  for(const [g,von,d] of [['A17',5,1.3],['A20s',5,1.7],['A20s',1.5,0.9],['A20s',0.1,0.1]]){
+    const wo=g+' Licht '+von+' nach '+d+' s: ';
+    const ref=androidKamera({kurve:KURVEN[g],verzug:12});ref.licht(1);await ref.start();await ref.lauf(14);
+    const app=androidKamera({kurve:KURVEN[g],verzug:12});app.licht(von);await app.start();await app.lauf(d);app.licht(1);await app.lauf(20);
+    assert.strictEqual(app.tracks[0].readyState,'live',wo+app.toasts.join());
+    assert.strictEqual(app.ev('regelung.unbestaetigt'),false,wo);
+    assert.ok(/\d/.test(app.txt('ppfdVal')),wo+app.txt('ppfdVal'));
+    nahe(app.raw(),ref.raw(),0.12,wo);
+  }
+});
+
+await t('R1: Licht kommt erst waehrend des ersten Einstellens - Kennlinie wird trotzdem gemessen',async()=>{
+  for(const g of ['A17','A20s']){
+    const app=androidKamera({kurve:KURVEN[g],verzug:12});app.licht(0.05);await app.start();await app.lauf(0.1);app.licht(1);await app.lauf(18);
+    assert.ok(app.ev('regelung.kurve'),g);
+    const r=app.raw();app.licht(1.3);await app.lauf(4);
+    nahe(app.raw(),1.3*r,0.06,g);
+  }
+});
+
+await t('Schwarzwert geht auch, wenn die Linse schon eine Weile abgedeckt ist; Kalibrieren bleibt gesperrt',async()=>{
+  const app=androidKamera({kurve:KURVEN.A20s,verzug:12});app.licht(1);await app.start();await app.lauf(14);
+  app.licht(0);await app.lauf(8);
+  assert.strictEqual(app.ev('regelung.unbestaetigt'),true);
+  app.kalibrieren(140);assert.deepStrictEqual(app.kalibKeys(),[]);
+  app.ev('measureBlackLevel()');await app.lauf(6);
+  assert.ok(app.store.ppfd_blackLevelRGB_v1_user,app.toasts.join(' | '));
+});
+
 await t('R1: Clip-Stufe wirksam, aber Treiber meldet noch die alte Belichtungszeit',async()=>{
   let ignorieren=false;
   const app=await laufendeKamera(70,{taub:()=>ignorieren});
