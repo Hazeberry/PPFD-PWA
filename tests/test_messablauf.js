@@ -440,7 +440,7 @@ await t('Lichtwechsel kurz vor dem Klick: erst "schwankt noch", dann der NEUE We
   const m=app.kalibrieren(100);
   assert.deepStrictEqual(app.kalibKeys(),[],'in ein gemischtes Fenster kalibriert');
   assert.ok(/schwankt/.test(m.join(' ')),'Meldung: '+m);
-  await app.frames(40);
+  await app.frames(300); // v3.5.3: erst nach dem Feinstellen kalibrierbar
   app.kalibrieren(100);
   const p1=JSON.parse(app.store[app.kalibKeys()[0]]).p1;
   nahe(p1.raw,app.raw(),0.005,'kalibriert auf');
@@ -579,7 +579,7 @@ await t('Zweiter Kalibrierpunkt mit anderem Schwarzwert: der erste wird verworfe
   await app.start();await app.frames(EINSCHWINGEN+60);
   app.kalibrieren(100);
   await schwarzwertMessen(app,[18,18,18]);
-  app.setFrame([200,200,200]);await app.frames(60);
+  app.setFrame([200,200,200]);await app.frames(300); // v3.5.3: erst nach dem Feinstellen kalibrierbar
   const m=app.kalibrieren(400);
   const d=JSON.parse(app.store[app.kalibKeys()[0]]);
   assert.strictEqual(d.p2,null,'Punkte mit verschiedenem Schwarzwert gemischt');
@@ -593,7 +593,7 @@ await t('REGRESSION: Kalibrierpunkte einzeln loeschbar - Punkt 1 loeschen laesst
   const app=makeApp({cam:MANUELL()});
   await app.start();await app.frames(EINSCHWINGEN+60);
   app.kalibrieren(100);
-  app.setFrame([200,200,200]);await app.frames(60);
+  app.setFrame([200,200,200]);await app.frames(300); // v3.5.3: erst nach dem Feinstellen kalibrierbar
   const raw2=app.raw();
   app.kalibrieren(500);
   assert.strictEqual(app.ev('calibPoints'),2);
@@ -630,7 +630,7 @@ await t('Kalibrierpunkt-Liste im Dialog: zwei Zeilen mit Rohwert und Referenz, K
   const app=makeApp({cam:MANUELL()});
   await app.start();await app.frames(EINSCHWINGEN+60);
   app.kalibrieren(100);
-  app.setFrame([200,200,200]);await app.frames(60);
+  app.setFrame([200,200,200]);await app.frames(300); // v3.5.3: erst nach dem Feinstellen kalibrierbar
   app.kalibrieren(500);
   const zeilen=app.el('calibPointsList').kinder;
   assert.strictEqual(zeilen.length,2,'Zeilen: '+zeilen.length);
@@ -1817,6 +1817,44 @@ await t('Flimmernde Lampe ohne Messwert: Abzeichen nennt das Flimmern statt der 
   const neu=makeApp({cam:MANUELL()});neu.setFrame((x,y)=>{const v=Math.floor(y/70)%2?30:200;return [v,v,v];});await neu.start();await neu.frames(EINSCHWINGEN+90);
   assert.strictEqual(neu.txt('ppfdVal'),'–––');
   assert.strictEqual(neu.txt('zoneBadge'),'Lampe flimmert – kein Messwert');
+});
+
+console.log('== v3.5.3: Speichern erst mit fertig eingestellter Belichtung ==');
+await t('REGRESSION v3.5.2: Kalibrieren vor dem Feinstellen wird abgelehnt - gespeichert wird nur der richtige Wert, auch nach Neustart', async()=>{
+  for(const g of ['A17','A20s']){
+    const soll=(await handy(g,1.25)).raw();let gesperrt=0;
+    for(const s of [1,1.5,2,2.5,3]){
+      const app=await handy(g,1);app.ev('regelung.kurve=[{h:0,x:-3},{h:1,x:-2.4}]');app.licht(1.25);await app.lauf(s);
+      const wo=`${g} nach ${s} s: `;assert.ok(app.raw()>soll*1.3,wo+'Testaufbau, Rohwert '+app.raw());
+      const m=app.kalibrieren(10).join(' | ');app.trainingspunkt(10);
+      assert.deepStrictEqual(app.kalibKeys(),[],wo+'kalibriert auf falschen Rohwert');assert.strictEqual(app.punkte().length,0,wo+'Trainingspunkt');
+      if(/noch nicht fertig eingestellt/.test(m)) gesperrt++;
+      await app.lauf(12);app.kalibrieren(10);assert.strictEqual(app.kalibKeys().length,1,wo+app.toasts.join(' | '));
+      nahe(JSON.parse(app.store[app.kalibKeys()[0]]).p1.raw,soll,0.05,wo);
+      app.trainingspunkt(10);nahe(app.punkte()[0].rawPPFDUncalibrated,soll,0.05,wo+'Trainingspunkt');
+      if(s===2.5){const neu=await handy(g,1.25,14,{store:app.store});nahe(zahl(neu.txt('ppfdVal')),10,0.06,wo+'nach Neustart');}
+    }
+    assert.ok(gesperrt>=3,g+': Hinweis auf das Einstellen kam nur '+gesperrt+'-mal');
+  }
+});
+await t('REGRESSION v3.5.2: Handy mitten im Einregeln bewegt - Lauf endet nicht an einer veralteten Eingrenzung', async()=>{
+  for(const g of ['A17','A20s']){
+    const soll=(await handy(g,3.66)).raw(),app=await handy(g,40.6);
+    for(const [l,s] of [[3.27,1.6],[35,0.47],[3.66,15]]){app.licht(l);await app.lauf(s);}
+    live(app,g);nahe(app.raw(),soll,0.05,g+': ');
+  }
+});
+await t('Kalibrieren bleibt moeglich: flackerndes Licht, Hoechstzeit, Lampe weit weg - Sperre haelt nie laenger als 8 s', async()=>{
+  for(const g of ['A17','A20s']){
+    const app=await handy(g,5);let ok=0;
+    for(let i=0;i<120;i++){                                       // nach dem Wechsel dauernd +-9 %, nie 3 s ruhig
+      app.licht(6.4*(1+0.09*(i%2?1:-1)));await app.lauf(0.1);
+      if(i>=95&&i%5===0){app.kalibrieren(100);if(app.kalibKeys().length){ok++;app.ev('resetCalibration()');}}
+    }
+    assert.ok(ok>=3,g+' flackernd: nur '+ok+' von 5 angenommen, '+app.toasts.at(-1));
+    const dunkel=await handy(g,0.9,16);assert.strictEqual(dunkel.ev('feinSperre()'),false,g+' ruhig');
+    dunkel.kalibrieren(5);assert.strictEqual(dunkel.kalibKeys().length,g==='A17'?1:0,g+' '+dunkel.toasts.at(-1));
+  }
 });
 
 console.log('\n'+pass+' passed, '+fail+' failed');
